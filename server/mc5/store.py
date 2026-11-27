@@ -93,5 +93,14 @@ class Store:
             self.save()
             return rid
 
+    def add_room(self, rid: str, acc: dict, kind: str):
+        """A room made elsewhere (lobby): the controller handshake checks it like the Federation/Anubis ones."""
+        with self.lock:
+            r = self.data["rooms"].setdefault(rid, {"fed_id": acc["fed_id"], "kind": kind, "created": time.time()})
+            r.setdefault("members", [])
+            if acc["fed_id"] not in r["members"]:
+                r["members"].append(acc["fed_id"])
+            self.save()
+
     def room(self, rid: str):
         return self.data["rooms"].get(rid)

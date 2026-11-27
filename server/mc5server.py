@@ -6,6 +6,8 @@ One process, one shared state (server/mc5/store.py):
   HTTPS :18443   the same app (the client calls Janus/Federation/Iris over TLS; certificate work/tls/self.pem, client patched TLS_NOVERIFY)
   alert :33508   TLS SSE socket (server/mc5/alert.py)
   AH    :33600   game server = player profile (server/mc5/ah.py); :33601/:33602 only log (controller http/https ports)
+  UDP   :33610   battle server (server/mc5/udpgame.py): port told to the client in `0f`
+  lobby :33620   custom rooms, JSON lines (server/mc5/lobby.py): Pandora locate?service=lobby
 Record mode (MC5_UPSTREAM=1, server/mc5proxy.py): requests for real hosts and the alert/AH sockets go to the real servers through SOCKS5.
 
 Reference data (Gameloft's CRM, events, catalogue, Iris assets, campaign table) is not part of the repository: `--data <folder>` (default server/data),
@@ -40,6 +42,8 @@ except ImportError:             # record mode needs httpx (PC only); on the phon
             return False
 from mc5 import gaia, iap, tokens
 from mc5.ah import AHServer
+from mc5.udpgame import BattleServer
+from mc5.lobby import LobbyServer
 from mc5.alert import serve as serve_alert
 from mc5.liveops import LiveOps
 from mc5.store import Store
@@ -209,7 +213,7 @@ async def main_async(a):
         raise SystemExit(3)
     iap.DATA_DIR = data
     gaia.cfg.update(store=store, log=log, data_dir=data, public=a.public, public_tls=a.public_tls, alert_port=a.alert_port, ah_host=a.ah_host,
-                    ah_port=a.ah_port, iris_dirs=[d for d in (os.path.join(data, "iris"), a.bald) if d and os.path.isdir(d)])
+                    ah_port=a.ah_port, lobby_port=a.lobby_port, iris_dirs=[d for d in (os.path.join(data, "iris"), a.bald) if d and os.path.isdir(d)])
     app = Wrapper(gaia.app)
     servers = [uvicorn.Server(uvicorn.Config(app, host=a.host, port=a.port, log_level=os.environ.get("MC5_UVICORN_LOG", "warning"), lifespan="off",
                                                 date_header=False))]
@@ -222,10 +226,13 @@ async def main_async(a):
     else:
         if a.tls_cert:
             await serve_alert(a.host, a.alert_port, a.tls_cert, a.tls_key, log)
-        await AHServer(store, LiveOps(data), log).serve(a.host, a.ah_port)
+        ah = AHServer(store, LiveOps(data), log)
+        ah.udp = await BattleServer(a.state, log).serve(a.host, a.udp_port)
+        await ah.serve(a.host, a.ah_port)
+        await LobbyServer(store, log, gaia.cfg).serve(a.host, a.lobby_port)
         for p in (a.ah_port + 1, a.ah_port + 2):
             await log_only(p, "ah_port_%d" % p, host=a.host)
-    log("listening: http %d, https %s, alert %d, ah %d; state %s; bald %s; data %s" % (a.port, a.tls_port if a.tls_cert else "-", a.alert_port, a.ah_port, a.state, a.bald if a.bald and os.path.isdir(a.bald) else "(none)", data))
+    log("listening: http %d, https %s, alert %d, ah %d, udp %d; state %s; bald %s; data %s" % (a.port, a.tls_port if a.tls_cert else "-", a.alert_port, a.ah_port, a.udp_port, a.state, a.bald if a.bald and os.path.isdir(a.bald) else "(none)", data))
     # two uvicorn servers in one loop do not stop on SIGTERM by themselves; the state is saved on every change, so just exit
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -247,6 +254,8 @@ def main():
     ap.add_argument("--tls-key")
     ap.add_argument("--alert-port", type=int, default=33508)
     ap.add_argument("--ah-port", type=int, default=33600)
+    ap.add_argument("--udp-port", type=int, default=33610, help="battle UDP server (server/mc5/udpgame.py)")
+    ap.add_argument("--lobby-port", type=int, default=33620, help="lobby of custom rooms (server/mc5/lobby.py)")
     ap.add_argument("--ah-host", default="127.0.0.1", help="controller host told to the client")
     ap.add_argument("--public", default=os.environ.get("MC5_PUBLIC", "127.0.0.1:18080"), help="http host:port told to the client")
     ap.add_argument("--public-tls", default=os.environ.get("MC5_PUBLIC_TLS", "127.0.0.1:18443"))

@@ -16,7 +16,7 @@ import struct
 import time
 
 from . import ahproto as P
-from . import iap, lz4, social, tokens
+from . import iap, lobby, lz4, social, tokens, udpgame
 from .economy import fnv1a as P_fnv
 from .liveops import LiveOps, fmt
 
@@ -92,6 +92,7 @@ class AHServer:
     def __init__(self, store, liveops: LiveOps, log):
         self.store, self.lo, self.log = store, liveops, log
         self.conns = 0
+        self.udp = None   # battle UDP server (udpgame.BattleServer), set by mc5server
 
     async def serve(self, host: str, port: int):
         return await asyncio.start_server(self.handle, host, port)
@@ -130,6 +131,7 @@ class Conn:
         self.heartbeat = None
         self.leagues_sent = False
         self.pings = 0
+        self.match = False   # connection to the controller of a quick-match room (Anubis), not the profile server
 
     def log(self, msg):
         self.srv.log("ah[%d]: %s" % (self.cid, msg))
@@ -149,6 +151,8 @@ class Conn:
             await self.w.drain()
 
     def close(self):
+        if self.match and getattr(self, "room_id", None):
+            lobby.end_room(self.room_id)
         if self.heartbeat:
             self.heartbeat.cancel()
         if self.pending:
@@ -199,6 +203,8 @@ class Conn:
             P.C_REFRESH: "refresh",
             P.C_NEXT_LEVEL: "next_level",
             P.C_LEAVE: "leave",
+            P.C_MATCH: "match",
+            P.C_MATCH_DATA: "match_data",
             P.C_LEAGUES2: "leagues",
         }.get(t) or ("ignore" if t in P.C_QUIET else None)
         if name is None:
@@ -241,7 +247,7 @@ class Conn:
             else "unknown room"
             if not room
             else "room of another player"
-            if room["fed_id"] != info["fed_id"]
+            if room["fed_id"] != info["fed_id"] and info["fed_id"] not in room.get("members", [])
             else "credential mismatch"
             if acc is None or acc["credential"] != msg.get("username")
             else ""
@@ -251,8 +257,10 @@ class Conn:
             return self.send_json({"success": False, "action": "connect game", "error": why})
         self.acc = acc
         self.device_id = info["device_id"]
+        self.match = room.get("kind") == "mp"
+        self.room_id = msg["room_id"]
         self.send_json({"slot": "%x" % random.randint(0x1000, 0xFFFF), "success": True, "action": "connect game"})
-        self.log("handshake ok: fed_id %s room %s" % (acc["fed_id"], msg["room_id"]))
+        self.log("handshake ok: fed_id %s room %s%s" % (acc["fed_id"], msg["room_id"], " (match)" if self.match else ""))
 
     # ------------------------------------------------------------------ profile model
     def state(self) -> dict:
@@ -292,6 +300,8 @@ class Conn:
         if not self.heartbeat:
             self.heartbeat = asyncio.ensure_future(self.beat())
         self.send(P.frame(P.S_CONFIG, self.srv.lo.config))
+        if self.match:
+            return  # the match controller answers `01` with time and config only, the rest comes on `0e` (recorded: 4f, 23, 0f)
         self.profile(self.login)
         self.pending = asyncio.ensure_future(self._returning_later())
 
@@ -732,6 +742,47 @@ class Conn:
 
     def on_leave(self, p: bytes):
         self.send(P.frame(P.S_LEFT))
+
+    def on_match(self, p: bytes):
+        """`0e` (match settings) on the controller of a match room -> `0f` u16 port of our battle UDP server. Then: the room state `38`
+        when the player joins by UDP (`on_udp_join`), `2f` on `2e`, `38[1c]` when he is ready (`send_match_state`)."""
+        if self.srv.udp is None:
+            return self.log("match: no battle UDP server")
+        lroom = lobby.ROOMS.get(getattr(self, "room_id", ""))
+        self.srv.udp.expect(self.acc["fed_id"], p, self, udpgame.settings_from_room(lroom) if lroom else None, self.srv.lo.entity_spawn,
+                              self.srv.lo.bot_paths, self.srv.lo.entity_remote, self.srv.lo.combat)
+        self.send(P.frame(P.S_UDP_PORT, struct.pack(">H", self.srv.udp.port)))
+        self.room_version = 8
+
+    def on_match_data(self, p: bytes):
+        """`2e` while the map loads -> `2f`: the combat table (u32 size, u32 hash?, u32 1, u32 unpacked size, u32 6, LZMA props 5d + dict,
+        raw LZMA: weapon/class/gear stats, the same for any match as far as known). Stored like the CRM: server-data `ah/match_data.bin`.
+        Without it the client never finishes loading (an empty `2f` was tried)."""
+        blob = self.srv.lo.match_data
+        if blob is None:
+            return self.log("match: `2e` but no ah/match_data.bin in the server data")
+        self.send(P.frame(P.S_MATCH_DATA, blob))
+        self.log("match: `2e` -> `2f` (%d B)" % len(blob))
+
+    def send_match_state(self, players):
+        tpl = self.srv.lo.match_state
+        if tpl is None:
+            return self.log("match: no ah/match_state.bin")
+        self.send(P.frame(P.S_ROOM, udpgame.match_state(tpl, players)))
+        self.log("match: `38[1c]` match state sent")
+
+    def on_udp_join(self, player: dict, block: bytes):
+        """The player joined the battle UDP server (`03`): the room state `38` with him (owner, team 1) and our bots.
+        Kill sign and colour: the first 8 of the 13 undecoded bytes of `03` (recorded: the same values as in his `38` record)."""
+        tail = bytes.fromhex(player.get("raw_tail") or "")
+        ks, color = struct.unpack(">II", tail[1:9]) if len(tail) >= 9 else (0, 0)
+        me = {"name": player.get("name", ""), "credential": player.get("credential", ""), "fed_id": player.get("fed_id", ""), "team": 1, "killsign": ks,
+              "killsign_color": color, "owner": True}
+        players = udpgame.bots(block) + [me]   # the recorded order: the others first, the joining player last (place 4 of 4)
+        self.room_version = getattr(self, "room_version", 8) + 1
+        self.send(P.frame(P.S_ROOM, udpgame.room_state(self.room_version, block, players)))
+        self.log("match: room state sent (%s)" % ", ".join(pl["name"] for pl in players))
+        return players
 
     def on_level_data(self, p: bytes):
         """`06` "<level>.lvc", u32 release -> `07`: the stored block for the level (static content, from the recording) or u32 0."""

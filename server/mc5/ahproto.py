@@ -43,6 +43,11 @@ C_REFRESH = 0x21     # u8: refresh of the returning-player state (veteran flag, 
 C_NEXT_LEVEL = 0xA3  # u8: block of the next campaign level -> `07` (same bytes as for `06`)
 C_LEAVE = 0x05       # empty: leave the room -> `1f`
 S_LEFT = 0x1F        # empty: answer to `05`
+C_MATCH = 0x0E       # match settings, on the controller of a quick-match room -> `4f`/`23` already sent, `0f` port of the battle UDP
+S_UDP_PORT = 0x0F    # u16 BE: port of the battle UDP server (server/mc5/udpgame.py)
+C_MATCH_DATA = 0x2E  # empty, on the match controller while the map loads -> `2f`
+S_MATCH_DATA = 0x2F  # recorded 32756 B: u32 size of the rest, then u32 hash?, u32 1, u32 770375 (unpacked size?), u32 6, packed data (not LZMA alone)
+S_ROOM = 0x38        # room state of a match: u16 size, 05, u16 size, u32 version, 21, settings (34 B), u8 count, players (udpgame.room_state)
 C_QUIET = (0x17, 0x2A, 0x2B, 0x68, 0x69, 0x67, 0x0C)   # recorded without any answer (`68` 01/00 toggles around store/offer screens, `2a` = client time, ...)
 C_IAP_CLAIM = 0x44   # 4 bytes FNV-1a(entry id of the real-money store entry, e.g. captains_pay_b_b00): the payment is verified, give the goods -> `46` same id {item: total}
 C_BYE = 0x14          # empty: client gives up the connection (sent after 60 s without heartbeat)

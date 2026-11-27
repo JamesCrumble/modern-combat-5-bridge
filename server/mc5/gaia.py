@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response, Strea
 
 from .web import FastAPI, Request
 
-from . import chat, iap, social, tokens
+from . import chat, iap, lobby, social, tokens
 
 app = FastAPI(title="MC5 Gaia stand-in")
 cfg: Dict[str, object] = {}       # filled by server/mc5server.py: store, log, dirs, public addresses, ports
@@ -163,6 +163,8 @@ def eve_urls(client: str, dc: str = "eur"):
 def pandora_locate(request: Request, service: str = "", client: str = ""):
     if service == "alert":
         return PlainTextResponse("127.0.0.1:%d" % cfg["alert_port"])
+    if service == "lobby":       # custom rooms: plain TCP, JSON lines (server/mc5/lobby.py)
+        return PlainTextResponse("%s:%d" % (cfg["ah_host"], cfg["lobby_port"]))
     if service == "groupchat":   # real: Tornado over TLS on its own port (ChatLibv2 speaks TLS to it); here the HTTPS app of this process
         return PlainTextResponse(cfg["public_tls"])
     if service in LOCATE:
@@ -406,10 +408,10 @@ def osiris_wall_post(gid: str, request: Request):
     return {"id": msg["id"]}
 
 
-# ------------------------------------------------------------------ Anubis room list (no local matches yet: empty, as the real one often is)
+# ------------------------------------------------------------------ Anubis room list: the open custom rooms of our lobby (Find match)
 @app.get("/rooms/{client}")
 def anubis_rooms(client: str):
-    return []
+    return lobby.open_rooms()
 
 
 # ------------------------------------------------------------------ Anubis automatch (quickplayany / quickplaynewplayer), documentation/protocol.md

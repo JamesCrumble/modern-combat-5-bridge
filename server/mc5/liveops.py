@@ -35,6 +35,19 @@ class LiveOps:
         self.crm_seed = json.load(open(os.path.join(d, "crm.json")))
         self.meta = json.load(open(os.path.join(d, "meta.json")))
         self.config = open(os.path.join(d, "config.bin"), "rb").read()
+        # combat table of the match controller (`2f`, recorded): weapons, classes, gear stats; no player data in it (documentation/protocol.md)
+        md = os.path.join(d, "match_data.bin")
+        self.match_data = open(md, "rb").read() if os.path.isfile(md) else None
+        ms = os.path.join(d, "match_state.bin")   # recorded `38[1c]`, template of the match state (udpgame.match_state)
+        self.match_state = open(ms, "rb").read() if os.path.isfile(ms) else None
+        es = os.path.join(d, "entity_spawn.bin")   # recorded long `1e` (deploy), template (udpgame.spawned)
+        self.entity_spawn = open(es, "rb").read() if os.path.isfile(es) else None
+        er = os.path.join(d, "entity_remote.bin")   # recorded long `1e` of another player (Pili): template for the bots
+        self.entity_remote = open(er, "rb").read() if os.path.isfile(er) else None
+        cb = os.path.join(d, "combat.json")   # recorded items 40/21/39 (respawn, death) of another player and of the own one
+        self.combat = json.load(open(cb)) if os.path.isfile(cb) else {}
+        bp = os.path.join(d, "bot_paths.json")   # recorded paths of the 4 players of the Streets match: {index: [[ms, state hex], …]}
+        self.bot_paths = json.load(open(bp)) if os.path.isfile(bp) else {}
         self.new_profile = json.load(open(os.path.join(d, "new_profile.json")))
         from .economy import Economy
         self.economy = Economy(self.crm_seed, data_dir)

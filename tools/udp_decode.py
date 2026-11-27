@@ -2,6 +2,7 @@
 """Decodes the recorded battle UDP stream (kind `udp:<port>` in a trace's tcp.jsonl) into messages (documentation/protocol.md).
 
 A datagram is a chain of messages: u32 BE length (counts itself) + 9 header bytes + u8 type + payload.
+Header: u8 reliable flag, u16 LE own number, u16 LE last reliable number received, u32 LE mask of the received ones.
   python3 tools/udp_decode.py work/real/trace_full1/tcp.jsonl              -> text dump on stdout
   python3 tools/udp_decode.py work/real/trace_full1/tcp.jsonl --stats      -> per direction/type statistics
 """
@@ -62,8 +63,9 @@ def main():
             s[1] += len(p)
             s[2] = s[2] or p[:24].hex(" ")
             if not a.stats:
-                print("%8.3f %s dg%-5d rel=%d h1=%02x ack=%02x%02x bits=%s type=%02x len=%-3d %s" % (
-                    r["t"] - t0, d, i, h[0], h[1], h[2], h[3], h[4:9].hex(), t, len(p), p[:48].hex(" ")))
+                seq, ack, mask = int.from_bytes(h[1:3], "little"), int.from_bytes(h[3:5], "little"), int.from_bytes(h[5:9], "little")
+                print("%8.3f %s dg%-5d rel=%d seq=%d ack=%d mask=%08x type=%02x len=%-3d %s" % (
+                    r["t"] - t0, d, i, h[0], seq, ack, mask, t, len(p), p[:48].hex(" ")))
     if a.stats:
         for (d, t), (n, size, ex) in sorted(stats.items(), key=lambda x: (x[0][0], -x[1][0])):
             print("%s type %02x  n=%-5d avg payload %6.1f  e.g. %s" % (d, t, n, size / n, ex))

@@ -46,6 +46,7 @@ tools/build_ptrace_log.sh  # work/ptrace_log, work/campdump (отладка на
 | `ah/crm.json`, `ah/events.json`, `ah/config.bin`, `ah/new_profile.json`, `ah/meta.json`, `iris/*`, `ads_config.json` | из записи сессии: `tools/mk_seed_from_trace.py work/real/<запись>` (`--iris-only` — только картинки Iris другой записи) |
 | `ah/levels_07.json` | зашифрованные блоки уровней кампании — ответы настоящего сервера на кадр `06` из записи (снимались разовым скриптом: `{уровень: hex}`) |
 | `ah/campaign.json` | из памяти клиента: `tools/mk_campaign_json.py campdump.txt xp_dump.txt server/data/ah/campaign.json` (см. «Отладка») |
+| `ah/match_data.bin`, `ah/match_state.bin`, `ah/entity_spawn.bin`, `ah/entity_remote.bin`, `ah/combat.json`, `ah/bot_paths.json` | бой: боевая таблица `2f`, образцы `38[1c]`, длинных `1e` и пунктов `40`/`21`/`39`, позиции игроков на Streets (навигация ботов) — `tools/mk_match_data.py work/real/trace_full1 server/data/ah`. Необязательны: без них сервер работает, но бой не начнётся |
 
 Обязательные файлы перечислены в `mc5server.DATA_FILES`: без них сервер пишет `NO SERVER DATA … missing …` и останавливается.
 Готовый набор — папка `server-data/` архива кэша `MC5-cache-6.0.12a.zip`.
@@ -94,7 +95,7 @@ MC5_UPSTREAM=1 MC5_TRACE=work/real/<запись> MC5_SOCKS=<host:port SOCKS5> t
   33710–33809 для адресов из ответов, TLS терминируется у нас, повтор при обрыве прокси.
 - Запись: `http.jsonl` (запросы и ответы целиком), `tcp.jsonl` (потоки `alert`, AH, чата, туннелей и `udp:<порт>` в hex), `relays.json`.
 - `tools/import_from_trace.py <запись>` переносит записанного игрока на свой сервер; `tools/udp_decode.py <tcp.jsonl> [--stats]` —
-  разбор UDP боя.
+  разбор UDP боя; `tools/mk_match_data.py` — данные боя для `server-data/ah`.
 
 ## Отладка
 
@@ -117,6 +118,19 @@ MC5_UPSTREAM=1 MC5_TRACE=work/real/<запись> MC5_SOCKS=<host:port SOCKS5> t
 - **`campdump`** (`tools/campdump.c`): таблица кампании из памяти работающей игры (главы → локации → миссии, `node`);
   `run-as <пакет> ./campdump <pid> > campdump.txt`, затем `tools/mk_campaign_json.py`.
 - **Перед разбором кода нативки — журнал** (`ptrace_log`): статический разбор без журнала долгий.
+- **Правка сервера на телефоне без пересборки:** мост распаковывает код сервера из `serverroot.zip` в `files/serverroot/` только при новой
+  сборке (метка — время сборки). Изменённые файлы `server/…` можно положить туда через `/data/local/tmp` и `run-as`, затем `am force-stop`
+  и «Играть»; они живут до установки следующей сборки. Перед этим — копия `files/serverdata/mc5_state.json`.
+
+## Релиз
+
+1. Версия — `versionName` в `bridge/AndroidManifest.xml`; пункт в `CHANGELOG.md`; описание релиза — `tools/release_notes.md`
+   (только «Что нового», пункты для игрока: что было и что стало, ссылка на issue).
+2. `tools/make_release.sh` → `release/<версия>/`: `MC5-Bridge-<версия>.apk`, `MC5-Bridge-<версия>-src.zip`, `INSTALL.txt`, `RELEASE_NOTES.md`
+   (с SHA-256 архива кэша), `SHA256SUMS`. Скрипт сначала стирает `release/cache` и пересобирает архив кэша (~2,2 ГБ): если `server/data`,
+   `tools/mk_cache_zip.py` и файлы игры не менялись, его можно остановить после APK и дописать `RELEASE_NOTES.md` и `SHA256SUMS` вручную.
+3. Коммит версии `<версия>: <кратко>` в `master`, лёгкий тег `v<версия>`; релиз на GitHub с заголовком-тегом и четырьмя файлами из
+   `release/<версия>/`. Архив кэша выкладывается отдельно (больше лимита GitHub в 2 ГБ).
 
 ## Форматы данных игры
 
