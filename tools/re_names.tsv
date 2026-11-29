@@ -1,0 +1,57 @@
+# Our names for libMC5.so 6.0.12a functions (tools/re_index.py): address<TAB>name<TAB>comment. Source of each name: the doc or finding in the comment.
+4e2108	Game_Get	global game object (G = **0x1b9add8)
+4e2118	Game_GetLocalPlayer	player at G+0x1f18[G+0x15d0]
+4f5b48	Game_GetLocalIndex	G+0x15d0
+5115c8	PlayerVector_At	vector<Player*> at G+0x1f18, by index
+4e3498	Settings_Get	settings singleton (*0x1bbdf28), saved to settings_new.dat
+4e3c00	Settings_Save	serializes settings keys -> settings_new.dat (inside)
+a80c10	Radar_IsDetected	1 if settings+0x9d bDetectAllPlayersOnRadar (unless ac02c0)
+a808f8	Radar_UpdateGroup	iterates a set of players for the minimap
+ac02c0	Game_IsSomeMode	*(G+0x10)+0x6c != 0 — gates bDetectAllPlayersOnRadar
+ae5fd8	Net_DispatchGameMessage	UDP battle item dispatcher (protocol.md), jump table 0x15f79f4
+ad0b60	Net_ReadState22	item 22 player state (protocol.md)
+ac4360	Net_UnpackLookAngles	13-bit yaw + 11-bit pitch
+adafd0	Net_ParseCustomAction	item 7a parser
+affa90	Net_HandleCustomAction	CustomAction handler; registry 0xc1dbe8
+4fcc88	Fnv1a_Hash	FNV-1a of id strings
+506218	Fnv1a_Hash2	FNV-1a of id strings
+c49c78	Iap_Log	IAP library log (x1 std::string)
+798b40	Xp_Table	XP thresholds
+5c2d30	Mission_Node	campaign mission node
+11908b8	X509_verify_cert	OpenSSL (patched TLS_NOVERIFY)
+d05648	Iap_VerifyResponse	patched IAP_NOVERIFY
+6538c8	GameObject_SetRoom	obj+0x160 = room, re-parents obj+0xc8 node under the room node
+4f04b0	GameObject_GetRoom	obj+0x160
+655e18	GameObject_SetPosition	obj+0x60; portal crossing old->new changes the room (not used for players)
+655f58	GameObject_ChangeRoom	event 0x1b + SetRoom
+80aa48	Room_PortalCrossed	room portals (+0x350): segment a->b through one -> the room behind it
+80aac8	Portal_Crossed	enabled +0xc, plane +0x68, quad corners +0x10..+0x34
+5c1810	Portal_OtherRoom	rooms at +0x50/+0x58
+80a938	Room_ApplyVisible	room+0x34c wanted -> holder node setVisible, +0x34d applied
+80ae28	Rooms_PortalTraversal	visibility of rooms from the camera room
+80d038	Rooms_FindByPoint	first room whose box +0x380 contains the point
+7cf0f0	Rooms_ById	room manager rooms (+0x30) by id
+4ee028	Rooms_Get	room manager *0x1bbed98
+4ee040	Room_GetId	room+0x240
+f147d0	SceneNode_SetVisible	flag 0x08 of +0x148, propagates 0x10 to children
+5bda50	SceneNode_IsVisible	(+0x148 & 0x18) == 0x18
+f14ac8	SceneNode_AddChild	vtable slot 66
+f14c78	SceneNode_SetParent	+0xf8, sets 0x100
+f14d00	SceneNode_SetParentVisible	flag 0x10
+acf1c8	Net_Parse1c	match state: per player ... u16 x, y, z, u32 room id
+4edef8	Physics_Get	*0x1bc3d68; Bullet world at +0x78
+6662d8	Physics_World	physics+0x78 btCollisionWorld
+ba14c8	Physics_RayHit	ray in the Bullet world (AI line of sight)
+ba1488	Physics_RayTest	world vtable +0x38 rayTest
+b9f890	Physics_FromGame	game position -> physics
+67ef30	AI_CanSee	range, view cone, then sight cache 0x5cd338
+5cd338	SightCache_Visible	pair cache (*0x1bbe298)
+5ccab8	SightCache_Update	portal walk 0x80ac08 + Bullet ray 0xba14c8
+80ac08	Room_PortalWalkStep	next room along a segment through portals
+67e400	AI_PerceptionUpdate	bit 0x40 of +0x24: sees
+b1ad18	Net_SendHit68	hit message from bullet handlers
+767b28	Support_Start	military support of a player (after 48)
+4e4750	Events_Get	event queue *0x1bbeb20
+763388	Events_Post	post an event (locked)
+7b5ad8	Script_RegisterLevelFunctions	EnablePortal, DisablePortal, SetRoomsProgress, ...
+64e788	Zones_Load	Map_Zones.bin (campaign zones)

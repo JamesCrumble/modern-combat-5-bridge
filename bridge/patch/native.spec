@@ -13,3 +13,10 @@ bytes 10fc644 a80300b4 => 1d000014
 # IAP_NOVERIFY: the IAP library checks the e-commerce answer (header X-InApp-Hash); our server cannot sign: the verify function (0xd05648) returns 0 ("valid").
 if IAP_NOVERIFY
 bytes d05648 ff0304d1f95b00f9 => e0031f2ac0035fd6
+# RADAR_ALL (debug, OFF: not in the default options of Patcher): every player on the minimap. The radar check 0xa80c10 returns 1 when the
+#   settings flag bDetectAllPlayersOnRadar (+0x9d) is set (unless 0xac02c0); here both branches skipped -> always "detected".
+#   Without a rebuild the same at runtime: ptrace_poke <pid> libMC5.so 1bbdf28@9d 01 (documentation/client.md §9; saved to settings_new.dat
+#   when the game goes to the background — set 00 the same way to switch it off).
+if RADAR_ALL
+bytes a80c30 c0000037 => 1f2003d5
+bytes a80c3c 68000034 => 1f2003d5

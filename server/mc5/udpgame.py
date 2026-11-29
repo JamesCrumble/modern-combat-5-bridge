@@ -20,6 +20,9 @@ import random
 import struct
 
 from . import bots as botlib
+from . import rooms as roomlib
+from . import collision as collib
+from . import battle_debug
 import time
 
 SNAPSHOT = 0.066     # `29` period in a match (recorded 15 Hz)
@@ -36,6 +39,7 @@ T_ENTITY, T_SNAPSHOT, T_SPAWN = 0x1E, 0x29, 0x20
 SYNC_ROUNDS = 16
 BOT_WEAPON = bytes.fromhex("c9e03920")   # weapon id of a recorded player (Pili), used for the bots' shots
 ROUND_START_MS = 0x6166   # the countdown in the long `1e` template (`1f 02 00006166 ffffffff`) ends at this match ms
+EYE, CHEST = 1.6, 1.2   # m above the feet: where a bot looks from and aims at (line of sight through the rooms of the map)
 VERSION = b"\x03\x21"
 # Match settings block of `02` as recorded (custom Team Battle). Its fields are not decoded yet: the same block opens the room
 # state frame `38` of the controller, and part of it (`00 06 68 a0 00 00 00 32 01 01 01 01 01 01`) is in the client's `0e`.
@@ -107,7 +111,7 @@ def match_state(template: bytes, players) -> bytes:
             continue
         b[c + 1:c + 1 + len(cred)] = cred
         b[f:f + 36] = pl["fed_id"].encode("latin1")
-        b[c - 171:c - 151] = (pl["name"].encode("utf-8")[:19] if pl.get("bot") else b"").ljust(20, b"\0")
+        b[c - 171:c - 151] = pl["name"].encode("utf-8")[:19].ljust(20, b"\0")   # the player's own too (empty: the scoreboard showed ",false")
     return bytes(b)
 
 
@@ -179,6 +183,25 @@ def spawned_as(long_1e: bytes, place: int, name: str, team: int = None) -> bytes
     return out[1:]
 
 
+def with_spawn(long_1e: bytes, spawn_id: int) -> bytes:
+    """The spawn point of a long `1e`: u32 at 15 of its `20` copy (the client sends zeros there, the server fills it in) and u32 at 3 of
+    its `33`; recorded: the same id in both (`0008dad1` for us, `0008da5a` for Pili), and the client puts the player at that point."""
+    out = b""
+    for it in items(b"\x1e" + long_1e):
+        it = bytearray(it)
+        if it[0] == 0x20 and len(it) >= 19:
+            it[15:19] = spawn_id.to_bytes(4, "big")
+        elif it[0] == 0x33:
+            it[3:7] = spawn_id.to_bytes(4, "big")
+        out += bytes(it)
+    return out[1:]
+
+
+def life(idx: int, spawn_id: int, n: int) -> bytes:
+    """`33`: u16 index, u32 spawn point id, u16 life number (recorded: one id gives one place for any player, docs/18)."""
+    return bytes([0x33]) + idx.to_bytes(2, "big") + (spawn_id & 0xFFFFFFFF).to_bytes(4, "big") + n.to_bytes(2, "big")
+
+
 def room_state(version: int, block: bytes, players) -> bytes:
     """Payload of controller frame `38` (recorded, 504 B with 4 players): u16 size of the rest, 05, u16 same size, u32 room version, 21,
     settings block (first 33 B), u8 count, then per player: name (20 B, zero padded), u8 length + credential, u8 team, u8 place (from 1),
@@ -244,6 +267,7 @@ class Peer:
         self.alive = True
         self.hurt_at = 0.0
         self.shots = []             # `2b` items of the bots for the next snapshot
+        self.rooms_sent = {}        # bot index -> (room, life, quiet) last told by `50` (server/mc5/rooms.py)
         self.sync_ms = []           # client clocks of the `0d` answers
 
     # header fields we send: what we received from the client
@@ -268,6 +292,8 @@ class BattleServer(asyncio.DatagramProtocol):
     def __init__(self, state_path: str, log):
         self.log = log
         self.frames_path = os.path.join(os.path.dirname(state_path), "udp_frames.jsonl")
+        self.state_dir = os.path.dirname(state_path)
+        self.debug = battle_debug.DebugModes()   # debug modes of the match (file `battle_debug`, server/mc5/battle_debug); none by default
         self.peers = {}
         self.transport = None
         self.match = None            # settings of the last `0e` our controller received (one local match at a time)
@@ -286,9 +312,15 @@ class BattleServer(asyncio.DatagramProtocol):
         self.transport = transport
 
     def expect(self, fed_id: str, m: bytes, conn=None, block: bytes = None, spawn_tpl: bytes = None, paths=None, remote_tpl: bytes = None,
-               combat=None):
-        """Called by the controller on `0e`: the client is about to come here; `conn` gets the room state when he joins."""
-        self.match = {"fed_id": fed_id, "0e": m, "block": block or settings(m), "spawn_tpl": spawn_tpl, "remote_tpl": remote_tpl, "combat": combat or {}, "paths": paths or {}, "conn": conn, "t": time.time()}
+               combat=None, spawns=None, rooms=None):
+        """Called by the controller on `0e`: the client is about to come here; `conn` gets the room state when he joins.
+        spawns: {map index: [[id, x, y, z, yaw], …]} (server-data ah/spawns.json); the match uses those of its map.
+        rooms: {map index: rooms, portals, seeds} (server-data ah/rooms.json, server/mc5/rooms.py): the room of each bot for item `50`."""
+        block = block or settings(m)
+        self.match = {"fed_id": fed_id, "0e": m, "block": block, "spawn_tpl": spawn_tpl, "remote_tpl": remote_tpl, "combat": combat or {},
+                      "paths": paths or {}, "spawns": (spawns or {}).get(str(block[2]), []), "conn": conn, "t": time.time(),
+                      "rooms": (rooms or {}).get(str(block[2]))}
+        self.debug = battle_debug.load(self.state_dir, self.log)
         self.log("udp: match expected for %s, 0e %s" % (fed_id, m.hex()))
 
     # ------------------------------------------------------------------ io
@@ -384,6 +416,12 @@ class BattleServer(asyncio.DatagramProtocol):
             return self.on_respawn(peer)
         if t == 0xB2 and peer.live:
             return self.states(peer)
+        if self.debug and self.debug.on_message(self, peer, t, p):
+            return
+        if t == 0x50 and len(p) >= 6:
+            return self.on_room(peer, p)
+        if t == 0x47 and len(p) >= 19:
+            return self.on_support(peer, p)
         self.log("udp: %s:%d <- %02x len %d %s" % (peer.addr[0], peer.addr[1], t, len(p), p[:48].hex()))
 
     def start(self, peer: Peer, t: int):
@@ -434,15 +472,19 @@ class BattleServer(asyncio.DatagramProtocol):
             for i, pl in enumerate(players):
                 if pl.get("bot"):   # bots as players already in the match: long `1e` (template: recorded, with the bot's identity)
                     long_1e = spawned(remote, b"", pl["credential"], pl["fed_id"], b"\0" * 8)
-                    self.send(peer, T_ENTITY, spawned_as(long_1e, i + 1, pl["name"], pl.get("team", 2)), reliable=True)
+                    bot = self.bot(i)
+                    long_1e = spawned_as(long_1e, i + 1, pl["name"], pl.get("team", 2))
+                    self.send(peer, T_ENTITY, with_spawn(long_1e, bot.spawn_id if bot else 0), reliable=True)
 
     def spawn(self, peer: Peer, req: bytes):
         tpl = (self.match or {}).get("spawn_tpl")
         if tpl is None or peer.player is None:
             return self.log("udp: deploy request, no ah/entity_spawn.bin")
         tail = bytes.fromhex(peer.player.get("raw_tail") or "")
-        self.log("udp: %s:%d deploy (`20`): long `1e`" % peer.addr[:2])
-        self.send(peer, T_ENTITY, spawned(tpl, req, peer.player["credential"], peer.player["fed_id"], tail[1:9]), reliable=True)
+        sid = self.spawn_point(peer)
+        self.log("udp: %s:%d deploy (`20`): long `1e`, spawn point %08x" % (peer.addr[0], peer.addr[1], sid))
+        out = spawned(tpl, req, peer.player["credential"], peer.player["fed_id"], tail[1:9])
+        self.send(peer, T_ENTITY, with_spawn(out, sid), reliable=True)
 
     def states(self, peer: Peer):
         """`b2` from the client (00 06 01 03 03, every ~10 s) -> recorded answer: u16 size, u8 count, per player index + 03."""
@@ -454,14 +496,18 @@ class BattleServer(asyncio.DatagramProtocol):
         """Recorded at the end of the countdown: one reliable message `1f 03 00006166 ffffffff` (phase 3 = fight) + `33 00 idx u32 00 02`
         for every player (life 2: everybody respawns)."""
         peer.round = 2
+        peer.round_at = time.time()
         players = (self.match or {}).get("players") or []
-        items = bytes.fromhex("1f0300006166ffffffff")
-        for i in range(len(players)):
-            items += bytes([0x33]) + i.to_bytes(2, "big") + random.getrandbits(32).to_bytes(4, "big") + b"\x00\x02"
-        self.send(peer, items[0], items[1:], reliable=True)
         for b in (self.match or {}).get("bots") or []:
-            b.spawn()
+            b.spawn(self.pick_spawn(b.idx))
             b.life = 2
+            self.log("udp: BOT_%d life 2 at point %08x (%d, %d, %d)" % (b.idx + 1, b.spawn_id, b.x, b.y, b.z))
+        me = self.own_index(peer)
+        out = bytes.fromhex("1f0300006166ffffffff")
+        for i in range(len(players)):
+            b = self.bot(i)
+            out += life(i, b.spawn_id if b else (self.spawn_point(peer) if i == me else 0), 2)
+        self.send(peer, out[0], out[1:], reliable=True)
         self.log("udp: %s:%d round start (phase 3, lives 2)" % peer.addr[:2])
 
     def think(self, dt: float):
@@ -470,12 +516,19 @@ class BattleServer(asyncio.DatagramProtocol):
             return
         now = time.time()
         humans = [(p, decode_team(m, p)) for p in self.peers.values() if p.live and p.state and p.round >= 2]
+        if self.debug and self.debug.control(self, now, humans):   # a debug mode drives the bots (replay, lineup)
+            return
         for b in m["bots"]:
             if not b.alive and now >= getattr(b, "respawn_at", 0):
                 self.bot_respawn(b)
+            opts = self.debug.step(b) if self.debug else None   # debug modes: still, still_shoot, move_noshoot
+            if opts and opts["skip"]:
+                continue
             enemies = [(self.own_index(p),) + botlib.decode(p.state) for p, team in humans if team != b.team and p.alive]
             try:
-                events = b.step(dt, enemies) if humans else []
+                events = b.step(dt, enemies, move=not opts or opts["move"]) if humans else []
+                if opts and not opts["shoot"]:
+                    events = []
             except Exception as e:   # a bot must never stop the snapshots
                 self.log("udp: bot %d: %r" % (b.idx, e))
                 continue
@@ -557,16 +610,78 @@ class BattleServer(asyncio.DatagramProtocol):
         me = self.own_index(peer)
         peer.round += 1
         peer.hp, peer.alive = 100, True
-        msg = self.combat("self_40", me) + self.combat("self_21", me) + bytes([0x33]) + me.to_bytes(2, "big") \
-            + random.getrandbits(32).to_bytes(4, "big") + peer.round.to_bytes(2, "big")
+        sid = self.spawn_point(peer)
+        msg = self.combat("self_40", me) + self.combat("self_21", me) + life(me, sid, peer.round)
         self.send(peer, msg[0], msg[1:], reliable=True)
-        self.log("udp: player respawned (life %d)" % peer.round)
+        self.log("udp: player respawned (life %d, spawn point %08x)" % (peer.round, sid))
+
+    def bot_sees(self, bot, target) -> bool:
+        """Line of sight from a bot's eyes to an enemy's chest, as the client's AI has it (libMC5.so 0x5ccab8): through the rooms of the
+        map (portals, server/mc5/rooms.py) and no wall on the way (the level meshes of its physics world, server/mc5/collision.py).
+        Kept 0.25 s per bot and target place (the client re-checks every 0.2-0.6 s)."""
+        rooms = getattr(self, "rooms", None)
+        if rooms is None:
+            return True
+        now = time.monotonic()
+        key = (bot.idx, int(target[0]) // 150, int(target[1]) // 250, int(target[2]) // 300, bot.node)
+        cache = self.__dict__.setdefault("sight", {})
+        if key in cache and now - cache[key][0] < 0.25:
+            return cache[key][1]
+        z = botlib.SCALE[2]
+        a, b = (bot.x, bot.y, bot.z + EYE * z), (target[0], target[1], target[2] + CHEST * z)
+        seen = rooms.sees(a, b, rooms.at_node(bot.node), rooms.at(*target))
+        col = getattr(self, "collision", None)
+        if seen and col is not None:
+            seen = col.hit(rooms.metres(*a), rooms.metres(*b)) is None
+        if len(cache) > 4096:
+            cache.clear()
+        cache[key] = (now, seen)
+        return seen
+
+    def sync_rooms(self):
+        """`50 00 idx u32 room` to every client in the match whenever a bot is in another room than the client was told (and after
+        every spawn of the bot: its `33`). The client draws a character only when its room is seen from the camera through portals and
+        never works a remote player's room out itself (libMC5.so: dispatcher case 0x50 -> SetRoom 0x6538c8); in a real match each client
+        sends `50` for its own player when he goes through a portal and the server relays it (recorded). Rooms: server/mc5/rooms.py."""
+        rooms = getattr(self, "rooms", None)
+        if rooms is None:
+            return
+        free = self.debug.free_positions   # a debug mode keeps the bots off the graph (replay, lineup): room by position
+        for b in (self.match or {}).get("bots") or []:
+            if not b.alive:
+                continue
+            room = rooms.at(b.x, b.y, b.z) if free else rooms.at_node(b.node)
+            if room != getattr(b, "room", None):
+                self.log("udp: BOT_%d room %08x" % (b.idx + 1, room))
+                b.room = room
+            for p in self.peers.values():
+                key = (room, b.life, b.quiet())   # again when the spawn pause ends: the client puts the character at its point then
+                if p.live and p.rooms_sent.get(b.idx) != key:
+                    p.rooms_sent[b.idx] = key
+                    self.send(p, 0x50, b.idx.to_bytes(2, "big") + room.to_bytes(4, "big"), reliable=True)
+
+    def on_support(self, peer, p: bytes):
+        """Client `47 00 idx type pos(6) pos(6) u32` (19 B after the type): the player calls in a support earned by kills (killstreak:
+        type 07 without a place, 04 with a place and the room). The host checks it and sends `48` with the same body to everyone, the
+        caller included: only then the client starts it (libMC5.so dispatcher case 0x48 -> 0x767b28, counter "military_support_used";
+        case 0x47 is the host side). Recorded: `48 0002 07 7d6f58482143 7fff7fff7fff ffffffff` for another player."""
+        self.log("udp: %s:%d player %d calls support %02x: %s" % (peer.addr[0], peer.addr[1], int.from_bytes(p[0:2], "big"), p[2], p[:19].hex()))
+        for o in self.peers.values():
+            if o.live:
+                self.send(o, 0x48, p[:19], reliable=True)
+
+    def on_room(self, peer, p: bytes):
+        """Client `50 00 idx u32 room`: its player went into another room -> relayed to the other clients (recorded)."""
+        self.log("udp: %s:%d player %d room %s" % (peer.addr[0], peer.addr[1], int.from_bytes(p[0:2], "big"), p[2:6].hex()))
+        for o in self.peers.values():
+            if o is not peer and o.live:
+                self.send(o, 0x50, p[:6], reliable=True)
 
     def bot_respawn(self, b):
-        b.spawn()
+        b.spawn(self.pick_spawn(b.idx))
         b.life += 1
-        msg = self.combat("other_40", b.idx) + self.combat("other_21", b.idx) + bytes([0x33]) + b.idx.to_bytes(2, "big") \
-            + random.getrandbits(32).to_bytes(4, "big") + b.life.to_bytes(2, "big")
+        self.log("udp: BOT_%d life %d at point %08x (%d, %d, %d)" % (b.idx + 1, b.life, b.spawn_id, b.x, b.y, b.z))
+        msg = self.combat("other_40", b.idx) + self.combat("other_21", b.idx) + life(b.idx, b.spawn_id, b.life)
         for p in self.peers.values():
             if p.live:
                 self.send(p, msg[0], msg[1:], reliable=True)
@@ -580,8 +695,39 @@ class BattleServer(asyncio.DatagramProtocol):
         if getattr(self, "nav", None) is None:
             self.nav = botlib.NavGraph(tracks)
             self.log("udp: navigation graph: %d nodes, %d spawn points" % (len(self.nav.nodes), len(self.nav.spawns)))
-        rnd = random.Random()
-        m["bots"] = [botlib.Bot(i, pl.get("team", 2), self.nav, rnd) for i, pl in enumerate(m.get("players") or []) if pl.get("bot")]
+        if m.get("rooms") and getattr(self, "rooms", None) is None:
+            self.rooms = roomlib.Rooms(m["rooms"], self.nav)
+            self.log("udp: rooms: " + self.rooms.summary())
+        if (m.get("rooms") or {}).get("collision") and getattr(self, "collision", None) is None:
+            self.collision = collib.Collision(m["rooms"]["collision"])
+            self.log("udp: collision: %d triangles" % len(self.collision.tris))
+        rnd = self.rnd = random.Random()
+        # spawn points of the bots: those next to the graph (a bot must not jump from its point to the graph through a wall)
+        m["bot_spawns"] = [q for q in m.get("spawns") or [] if botlib.metres(*(q[1 + k] - self.nav.pos[self.nav.nearest(*q[1:4])][k] for k in range(3))) <= botlib.SPAWN_NEAR]
+        self.log("udp: %d of %d spawn points usable by bots" % (len(m["bot_spawns"]), len(m.get("spawns") or [])))
+        m["bots"] = []
+        for i, pl in enumerate(m.get("players") or []):
+            if pl.get("bot"):
+                m["bots"].append(botlib.Bot(i, pl.get("team", 2), self.nav, rnd, self.pick_spawn(i)))
+                m["bots"][-1].sees = self.bot_sees
+
+    def bot(self, idx: int):
+        return next((b for b in (self.match or {}).get("bots") or [] if b.idx == idx), None)
+
+    def pick_spawn(self, idx: int):
+        """A spawn point of the match map for player idx, away from the others of the match (bots and players; no team split yet)."""
+        m = self.match or {}
+        others = [(b.x, b.y, b.z) for b in m.get("bots") or [] if b.idx != idx and b.alive]
+        others += [botlib.decode(p.state) for p in self.peers.values() if p.live and p.state and self.own_index(p) != idx]
+        points = m.get("spawns") or []
+        if any(pl.get("bot") and i == idx for i, pl in enumerate(m.get("players") or [])):   # a bot: points next to the graph
+            points = m.get("bot_spawns") or []
+        return botlib.pick_spawn(points, others, getattr(self, "rnd", None) or random.Random())
+
+    def spawn_point(self, peer: Peer) -> int:
+        """Id of a spawn point for the player's next life (0 when the map has no table)."""
+        q = self.pick_spawn(self.own_index(peer))
+        return q[0] if q else 0
 
     def ping_table(self, peer: Peer) -> bytes:
         """`14`: before the match 00 04 00 (empty); in the match (recorded) u16 size, u8 count, per player u8 place + u32 ping ms."""
@@ -595,13 +741,16 @@ class BattleServer(asyncio.DatagramProtocol):
 
     def snapshot(self, peer: Peer):
         """`29` (recorded ~15 Hz): u32 match ms, then 14 bytes per other entity: 22 00 <index> + 11 bytes of state. The first recorded
-        snapshots carry the same state for everybody (7d 6f 58 48 21 44 ff 03 00 00 00, apparently "not spawned yet"); the bots get it."""
+        snapshots carry 7d 6f 58 48 21 44 ff 03 00 00 00 for players not in the map yet (the map origin, looking level). State layout:
+        server/mc5/bots.py, documentation/protocol.md (item `22`). Dead bots and bots just spawned are left out, as in the recording."""
         shots, peer.shots = peer.shots[:4], peer.shots[4:]   # recorded: up to 4 `2b` before the `29`
         items = b"".join(a[0] for a in peer.acks) + b"".join(shots) + bytes([T_SNAPSHOT]) + struct.pack(">I", self.clock(peer) & 0xFFFFFFFF)
         for a in peer.acks:
             a[1] -= 1
         peer.acks = [a for a in peer.acks if a[1] > 0]
         for b in (self.match or {}).get("bots") or []:
+            if not b.alive or b.quiet():   # recorded: no state from a death (`32`) to ~0.33 s after the respawn (`40` + `21` + `33`)
+                continue
             items += bytes([0x22, 0, b.idx]) + b.entity_state()
         self.send(peer, items[0], items[1:])   # a message is a stream of items; the first item's type is the message type
 
@@ -635,6 +784,7 @@ class BattleServer(asyncio.DatagramProtocol):
             await asyncio.sleep(SNAPSHOT)
             now = time.time()
             self.think(min(now - last, 0.2))
+            self.sync_rooms()
             last = now
             for peer in list(self.peers.values()):
                 if peer.live and peer.round == 1 and self.clock(peer) >= ROUND_START_MS:
@@ -646,6 +796,8 @@ class BattleServer(asyncio.DatagramProtocol):
         while True:
             await asyncio.sleep(PULSE)
             now = time.time()
+            if self.debug:
+                self.debug.pulse(self)   # debug modes: cull, probe, custom_action
             for addr, peer in list(self.peers.items()):
                 if now - peer.seen > IDLE:
                     self.log("udp: %s:%d gone (%d s silent)" % (addr[0], addr[1], int(IDLE)))

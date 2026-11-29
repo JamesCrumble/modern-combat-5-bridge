@@ -5,7 +5,10 @@
  * usage (as root, or via `run-as <pkg>` for a debuggable app):  ptrace_log <pid> <lib-name-substring> <offset>:<xreg>[:s|:p] ...  [> file]
  *   offset  = virtual address in the library (hex),  xreg = register number holding a `const std::string &` (x1 -> 1)
  *   suffix  :p additionally prints the register as a C string pointer instead of a std::string (char *), :s (default) = std::string,
- *           :x hex dump of 2048 bytes at the address in the register (tables in memory, e.g. the XP thresholds, documentation/protocol.md)
+ *           :x hex dump of 2048 bytes at the address in the register (tables in memory, e.g. the XP thresholds, documentation/protocol.md);
+ *           :x@o1@o2… first follows pointers: address = *(reg + o1), then *(that + o2)… (hex offsets; objects behind a field);
+ *           :x+off dumps at reg + off (hex; the rest of a long object), applied after the pointers
+ *           :r registers: x0..x3 and the return address (lr, as an offset in the library: who called) — the xreg number is ignored
  * Stops with SIGINT/SIGTERM (breakpoints are removed, threads detached). If the tracer is killed hard the game gets SIGTRAP: stop it with SIGTERM.
  * Build: tools/build_ptrace_log.sh (NDK).  Threads started later are followed (PTRACE_O_TRACECLONE). A hit while another thread single-steps the same
  * address may be missed (the original instruction is put back for one step); good enough for reading logs.
@@ -42,10 +45,15 @@ static struct bp {
     int reg;
     int ptr;
     int hex;
+    int regs;                 /* :r */
+    int nder;                 /* :x@o1@o2…: pointer offsets to follow before the dump */
+    long der[4];
+    long add;                 /* :x+off */
     uint32_t orig;
     int armed;
 } bps[MAXBP];
 static int nbp;
+static uint64_t libbase;
 static int memfd = -1;
 static pid_t pid;
 static volatile sig_atomic_t quit;
@@ -190,10 +198,17 @@ int main(int argc, char **argv)
     pid = atoi(argv[1]);
     uint64_t base = lib_base(argv[2]);
     if (!base) { fprintf(stderr, "library %s not found in /proc/%d/maps\n", argv[2], pid); return 1; }
+    libbase = base;
     for (int i = 3; i < argc && nbp < MAXBP; i++) {
         unsigned long long off; int reg = 1; char mode = 's';
         if (sscanf(argv[i], "%llx:%d:%c", &off, &reg, &mode) < 2) { fprintf(stderr, "bad breakpoint %s\n", argv[i]); return 2; }
-        bps[nbp].addr = base + off; bps[nbp].reg = reg; bps[nbp].ptr = (mode == 'p'); bps[nbp].hex = (mode == 'x'); nbp++;
+        bps[nbp].addr = base + off; bps[nbp].reg = reg; bps[nbp].ptr = (mode == 'p'); bps[nbp].hex = (mode == 'x'); bps[nbp].regs = (mode == 'r');
+        bps[nbp].nder = 0;
+        const char *plus = strchr(argv[i], '+');
+        bps[nbp].add = plus ? strtol(plus + 1, NULL, 16) : 0;
+        for (const char *at = strchr(argv[i], '@'); at && bps[nbp].nder < 4; at = strchr(at + 1, '@'))
+            bps[nbp].der[bps[nbp].nder++] = strtol(at + 1, NULL, 16);
+        nbp++;
     }
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/mem", pid);
@@ -240,9 +255,16 @@ int main(int argc, char **argv)
                     struct timespec ts;
                     clock_gettime(CLOCK_REALTIME, &ts);
                     printf("%ld.%03ld %d bp%d ", (long)ts.tv_sec, ts.tv_nsec / 1000000, (int)t, hit);
-                    if (bps[hit].hex) {
+                    if (bps[hit].regs) {
+                        printf("x0=%llx x1=%llx x2=%llx x3=%llx lr=+%llx", (unsigned long long)r.regs[0], (unsigned long long)r.regs[1],
+                               (unsigned long long)r.regs[2], (unsigned long long)r.regs[3], (unsigned long long)(r.regs[30] - libbase));
+                    } else if (bps[hit].hex) {
                         uint8_t buf[2048];
-                        if (mem_read(r.regs[bps[hit].reg], buf, sizeof buf) == 0) for (size_t i = 0; i < sizeof buf; i++) printf("%02x", buf[i]);
+                        uint64_t a = r.regs[bps[hit].reg];
+                        int ok = 1;
+                        for (int k = 0; k < bps[hit].nder && ok; k++) ok = mem_read(a + bps[hit].der[k], &a, 8) == 0;
+                        a += bps[hit].add;
+                        if (ok && mem_read(a, buf, sizeof buf) == 0) { printf("@%llx ", (unsigned long long)a); for (size_t i = 0; i < sizeof buf; i++) printf("%02x", buf[i]); }
                         else printf("<unreadable>");
                     } else print_string(r.regs[bps[hit].reg], bps[hit].ptr);
                     putchar('\n');

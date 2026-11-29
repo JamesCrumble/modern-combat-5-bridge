@@ -750,7 +750,8 @@ class Conn:
             return self.log("match: no battle UDP server")
         lroom = lobby.ROOMS.get(getattr(self, "room_id", ""))
         self.srv.udp.expect(self.acc["fed_id"], p, self, udpgame.settings_from_room(lroom) if lroom else None, self.srv.lo.entity_spawn,
-                              self.srv.lo.bot_paths, self.srv.lo.entity_remote, self.srv.lo.combat)
+                              self.srv.lo.bot_paths, self.srv.lo.entity_remote, self.srv.lo.combat, self.srv.lo.spawns,
+                              getattr(self.srv.lo, "rooms", None))
         self.send(P.frame(P.S_UDP_PORT, struct.pack(">H", self.srv.udp.port)))
         self.room_version = 8
 

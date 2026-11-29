@@ -48,6 +48,14 @@ class LiveOps:
         self.combat = json.load(open(cb)) if os.path.isfile(cb) else {}
         bp = os.path.join(d, "bot_paths.json")   # recorded paths of the 4 players of the Streets match: {index: [[ms, state hex], …]}
         self.bot_paths = json.load(open(bp)) if os.path.isfile(bp) else {}
+        sp = os.path.join(d, "spawns.json")   # spawn points by map, from the recording: {map index: [[id, x, y, z, yaw], …]}
+        self.spawns = json.load(open(sp)) if os.path.isfile(sp) else {}
+        rm = os.path.join(d, "rooms.json")   # rooms and portals by map (tools/mk_rooms.py): which room a bot is in (item `50`)
+        self.rooms = json.load(open(rm)) if os.path.isfile(rm) else {}
+        for mp, r in self.rooms.items():   # static collision of the map (tools/mk_collision.py): walls for the bots' line of sight
+            col = os.path.join(d, "collision_%s.bin" % mp)
+            if os.path.isfile(col):
+                r["collision"] = col
         self.new_profile = json.load(open(os.path.join(d, "new_profile.json")))
         from .economy import Economy
         self.economy = Economy(self.crm_seed, data_dir)
