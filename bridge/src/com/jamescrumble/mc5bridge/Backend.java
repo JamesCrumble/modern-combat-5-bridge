@@ -34,18 +34,19 @@ final class Backend {
         if (runningKey != null && !runningKey.equals(key)) return "restart";           // the caller restarts the process
         if (runningKey != null) return null;
         error = "";
-        BridgeLog.session(c, "игра");
-        BridgeLog.i(c, "Запуск: " + (s.custom() ? "подключение к серверу " + s.get(Settings.SERVER_ADDR) : "встроенный сервер" + (s.on(Settings.SERVER_LAN) ? ", доступ из локальной сети" : "")));
+        BridgeLog.session(c, Lang.t("игра", "game"));
+        BridgeLog.i(c, Lang.t("Запуск: ", "Start: ") + (s.custom() ? Lang.t("подключение к серверу ", "connecting to the server ") + s.get(Settings.SERVER_ADDR)
+                : Lang.t("встроенный сервер", "built-in server") + (s.on(Settings.SERVER_LAN) ? Lang.t(", доступ из локальной сети", ", local network access") : "")));
         try {
             if (s.custom()) {
-                if (!Settings.validIpv4(s.get(Settings.SERVER_ADDR))) return error = "Введите IPv4-адрес сервера";
+                if (!Settings.validIpv4(s.get(Settings.SERVER_ADDR))) return error = Lang.t("Введите IPv4-адрес сервера", "Enter the server's IPv4 address");
                 forwarder = new Forwarder(s.get(Settings.SERVER_ADDR));
                 List<Integer> failed = forwarder.start();
                 if (!failed.isEmpty()) {
                     forwarder.stop();
                     forwarder = null;
-                    BridgeLog.i(c, "Порты заняты: " + failed);
-                    return error = "Порты заняты другим приложением (adb reverse?): " + failed;
+                    BridgeLog.i(c, Lang.t("Порты заняты: ", "Ports in use: ") + failed);
+                    return error = Lang.t("Порты заняты другим приложением (adb reverse?): ", "Ports used by another app (adb reverse?): ") + failed;
                 }
             } else {
                 startPython(c, s);
@@ -56,8 +57,8 @@ final class Backend {
             BridgeLog.i(c, e.getMessage());
             return error = e.getMessage();
         } catch (Throwable t) {
-            BridgeLog.e(c, "Не удалось запустить сервер", t);
-            return error = "Не удалось запустить сервер: " + t;
+            BridgeLog.e(c, Lang.t("Не удалось запустить сервер", "Could not start the server"), t);
+            return error = Lang.t("Не удалось запустить сервер: ", "Could not start the server: ") + t;
         }
     }
 
@@ -93,7 +94,7 @@ final class Backend {
         File gameData = serverData(shared, DataImport.privateServerData(c), sroot);
         if (gameData == null && DataImport.extractServerData(c) != null) gameData = serverData(shared, DataImport.privateServerData(c), sroot);
         if (gameData == null) throw new NoDataException(shared, shared != null ? DataImport.explain(shared) : null);
-        BridgeLog.i(c, "Данные сервера: " + gameData.getPath() + "; главы: " + bald);
+        BridgeLog.i(c, Lang.t("Данные сервера: ", "Server data: ") + gameData.getPath() + Lang.t("; главы: ", "; chapters: ") + bald);
         PyHost.start(c, new File(root, "python"), script.getPath(),
                 "--host", s.on(Settings.SERVER_LAN) ? "0.0.0.0" : "127.0.0.1",
                 "--tls-cert", tls + "/self.pem", "--tls-key", tls + "/self.key",
@@ -118,8 +119,10 @@ final class Backend {
 
     static final class NoDataException extends Exception {
         NoDataException(File shared, String why) {
-            super("Нет данных сервера. Положите архив кэша игры (MC5-cache-….zip, ссылка в описании релиза) в "
-                    + (shared != null ? shared.getPath() : "/sdcard/BridgeGames/<пакет игры>") + "/ и нажмите «Играть» ещё раз."
+            super(Lang.t("Нет данных сервера. Положите архив кэша игры (MC5-cache-….zip, ссылка в описании релиза) в "
+                            + (shared != null ? shared.getPath() : "/sdcard/BridgeGames/<пакет игры>") + "/ и нажмите «Играть» ещё раз.",
+                    "No server data. Put the game cache archive (MC5-cache-….zip, the link is in the release notes) in "
+                            + (shared != null ? shared.getPath() : "/sdcard/BridgeGames/<game package>") + "/ and tap “Play” again.")
                     + (why != null ? "\n\n" + why : ""));
         }
     }
@@ -170,12 +173,12 @@ final class Backend {
         File dst = new File(shared, "mc5_state.json");
         File tmp = new File(shared, "mc5_state.json.tmp");
         if (copy(state, tmp) && tmp.renameTo(dst)) {
-            BridgeLog.i(c, "Прогресс скопирован в mc5_state.json: " + dst.length() + " bytes");
+            BridgeLog.i(c, Lang.t("Прогресс скопирован в mc5_state.json: ", "Progress copied to mc5_state.json: ") + dst.length() + Lang.t(" байт", " bytes"));
             return;
         }
         // MediaProvider can refuse the rename on shared storage: write the mirror itself (a copy of 150 KB, so a tear is unlikely and the next save repairs it)
         tmp.delete();
-        BridgeLog.i(c, "Прогресс: rename failed, direct copy " + copy(state, dst) + ", " + dst.length() + " bytes");
+        BridgeLog.i(c, Lang.t("Прогресс: переименовать не вышло, прямое копирование ", "Progress: rename failed, direct copy ") + copy(state, dst) + ", " + dst.length() + Lang.t(" байт", " bytes"));
     }
 
     private static boolean copy(File from, File to) {

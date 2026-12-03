@@ -54,7 +54,7 @@ final class BridgeLog {
 
     /** First line of a session: what runs where (version, Android, device). */
     static void session(Context c, String who) {
-        i(c, "==== " + who + " · мост " + BuildInfo.VERSION + " · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ") · "
+        i(c, "==== " + who + Lang.t(" · мост ", " · bridge ") + BuildInfo.VERSION + " · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ") · "
                 + Build.MANUFACTURER + " " + Build.MODEL);
     }
 
@@ -65,7 +65,7 @@ final class BridgeLog {
         final Context app = c.getApplicationContext();
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((th, ex) -> {
-            try { e(app, "Сбой (поток " + th.getName() + ")", ex); } catch (Throwable ignored) { }
+            try { e(app, Lang.t("Сбой (поток ", "Crash (thread ") + th.getName() + ")", ex); } catch (Throwable ignored) { }
             if (prev != null) prev.uncaughtException(th, ex);
         });
     }

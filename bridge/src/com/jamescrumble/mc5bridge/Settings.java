@@ -13,19 +13,23 @@ final class Settings {
     static final String SERVER_ADDR = "SERVER_ADDR";
     static final String SERVER_LAN = "SERVER_LAN";         // 1: the built-in server listens on the network (a second phone can use it)
     static final String SERVER_DEBUG = "SERVER_DEBUG";     // 1: verbose server log
+    static final String LANG = "LANG";                     // ru / en: language of the bridge (not of the game); empty = the system's (Lang)
 
     final Map<String, String> v = new LinkedHashMap<>();
 
+    /** Loads the settings and applies the bridge's language from them (every screen and the service load them first). */
     static Settings load(Context c) {
         Settings s = new Settings();
         File f = Storage.settingsFile(c);
-        if (!f.isFile()) return s;
-        try {
-            for (String line : Storage.readText(f).split("\n")) {
-                int eq = line.indexOf('=');
-                if (eq > 0) s.v.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
-            }
-        } catch (IOException ignored) { }
+        if (f.isFile()) {
+            try {
+                for (String line : Storage.readText(f).split("\n")) {
+                    int eq = line.indexOf('=');
+                    if (eq > 0) s.v.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+                }
+            } catch (IOException ignored) { }
+        }
+        Lang.set(s.get(LANG));
         return s;
     }
 

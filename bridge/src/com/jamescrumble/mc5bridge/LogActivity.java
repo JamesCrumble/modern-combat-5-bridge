@@ -44,6 +44,7 @@ public final class LogActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         setTheme(android.R.style.Theme_Material_NoActionBar);   // no resources of the bridge in the combined APK
         super.onCreate(state);
+        Settings.load(this);   // the bridge's language (opened from the notification, the process may be new)
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
@@ -76,12 +77,12 @@ public final class LogActivity extends Activity {
         row.setGravity(Gravity.END);
         which = button("");
         which.setOnClickListener(v -> { bridge = !bridge; shown = null; refresh(); });
-        Button copy = button("Копировать");
+        Button copy = button(Lang.t("Копировать", "Copy"));
         copy.setOnClickListener(v -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(bridge ? "mc5.log" : "server.log", shown));
-            Toast.makeText(this, "Журнал скопирован", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Lang.t("Журнал скопирован", "Log copied"), Toast.LENGTH_SHORT).show();
         });
-        Button close = button("Закрыть");
+        Button close = button(Lang.t("Закрыть", "Close"));
         close.setOnClickListener(v -> finish());
         row.addView(which);
         row.addView(copy);
@@ -102,14 +103,14 @@ public final class LogActivity extends Activity {
 
     private void refresh() {
         File f = bridge ? BridgeLog.file(this) : BridgeLog.serverFile(this);
-        title.setText(bridge ? "Журнал моста (mc5.log)" : "Журнал сервера (server.log)");
-        which.setText(bridge ? "Журнал сервера" : "Журнал моста");
+        title.setText(bridge ? Lang.t("Журнал моста (mc5.log)", "Bridge log (mc5.log)") : Lang.t("Журнал сервера (server.log)", "Server log (server.log)"));
+        which.setText(bridge ? Lang.t("Журнал сервера", "Server log") : Lang.t("Журнал моста", "Bridge log"));
         String t = Storage.tail(f, LINES);
-        info.setText(f.getPath() + (f.isFile() ? " · " + f.length() / 1024 + " КБ · последние " + LINES + " строк" : ""));
+        info.setText(f.getPath() + (f.isFile() ? " · " + f.length() / 1024 + Lang.t(" КБ · последние " + LINES + " строк", " KB · last " + LINES + " lines") : ""));
         if (t.equals(shown)) return;
         boolean atEnd = shown == null || shown.isEmpty() || scroll.getScrollY() + scroll.getHeight() >= log.getHeight() - px(48);
         shown = t;
-        log.setText(t.isEmpty() ? "Журнал пуст." : t);
+        log.setText(t.isEmpty() ? Lang.t("Журнал пуст.", "The log is empty.") : t);
         if (atEnd) scroll.post(() -> scroll.fullScroll(ScrollView.FOCUS_DOWN));   // follow new lines unless the player scrolled up
     }
 

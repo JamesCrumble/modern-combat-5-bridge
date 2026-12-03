@@ -1,6 +1,7 @@
 package com.jamescrumble.mc5bridge.patch;
 
 import com.android.apksig.ApkSigner;
+import com.jamescrumble.mc5bridge.Lang;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -79,15 +80,15 @@ public final class Patcher {
         work.mkdirs();
         try (Zip.Reader rb = new Zip.Reader(base); Zip.Reader ra = new Zip.Reader(arm64); Zip.Reader rg = new Zip.Reader(bridgeApk)) {
             // 1. native library
-            p.step("Библиотека игры: проверка версии и правки");
+            p.step(Lang.t("Библиотека игры: проверка версии и правки", "Game library: version check and patches"));
             String nativeSpec = specs.text("native.spec");
             String libName = NativePatch.file(nativeSpec);
-            if (libName == null || !ra.entries.containsKey(libName)) throw new IOException("в arm64-части нет " + libName);
+            if (libName == null || !ra.entries.containsKey(libName)) throw new IOException(Lang.t("в arm64-части нет ", "the arm64 split has no ") + libName);
             byte[] lib = ra.read(libName);
             NativePatch.apply(lib, nativeSpec, o.flags, o.vars);
 
             // 2. manifest
-            p.step("Манифест");
+            p.step(Lang.t("Манифест", "Manifest"));
             Axml x = Axml.parse(rb.read("AndroidManifest.xml"));
             x.clearString("base__abi,base__density");
             x.prepare();
@@ -97,16 +98,16 @@ public final class Patcher {
             byte[] manifest = x.toBytes();
 
             // 3. overlay dex
-            p.step("Классы игры: правка из оригинала (smali)");
+            p.step(Lang.t("Классы игры: правка из оригинала (smali)", "Game classes: patching the original (smali)"));
             List<String> dexSpecs = new ArrayList<>();
             for (String s : o.dexSpecs) dexSpecs.add(specs.text(s));
             File smaliDir = new File(work, "smali");
             File overlay = new File(work, "overlay.dex");
             List<String> patched = DexPatch.build(rb.read(o.patchedDex), dexSpecs, o.vars, smaliDir, overlay);
-            p.step("Правлено классов: " + patched.size());
+            p.step(Lang.t("Правлено классов: ", "Classes patched: ") + patched.size());
 
             // 4. zip
-            p.step("Сборка APK");
+            p.step(Lang.t("Сборка APK", "Building the APK"));
             File unsigned = new File(work, "unsigned.apk");
             try (Zip.Writer w = new Zip.Writer(new FileOutputStream(unsigned))) {
                 w.add("AndroidManifest.xml", manifest, false, 4);
@@ -138,7 +139,7 @@ public final class Patcher {
                 for (String pair : o.extraLibs) {
                     String[] sd = pair.split("=");
                     redirectSrc.add("lib/arm64-v8a/" + sd[0]);
-                    if (!rg.entries.containsKey("lib/arm64-v8a/" + sd[0])) throw new IOException("в мосте нет lib/arm64-v8a/" + sd[0]);
+                    if (!rg.entries.containsKey("lib/arm64-v8a/" + sd[0])) throw new IOException(Lang.t("в мосте нет lib/arm64-v8a/", "the bridge has no lib/arm64-v8a/") + sd[0]);
                     w.add("lib/arm64-v8a/" + sd[1], rg.read("lib/arm64-v8a/" + sd[0]), true, 4096);
                 }
                 for (Zip.Entry e : rg.entries.values()) {
@@ -150,12 +151,12 @@ public final class Patcher {
             }
 
             // 5. signature
-            p.step("Подпись");
+            p.step(Lang.t("Подпись", "Signing"));
             ApkSigner.SignerConfig sc = new ApkSigner.SignerConfig.Builder("mc5", keys.key, Collections.singletonList(keys.cert)).build();
             new ApkSigner.Builder(Collections.singletonList(sc)).setInputApk(unsigned).setOutputApk(out)
                     .setMinSdkVersion(24).setV1SigningEnabled(false).setV2SigningEnabled(true).setV3SigningEnabled(true).build().sign();
             unsigned.delete();
-            p.step("Готово: " + out.length() / (1024 * 1024) + " МБ");
+            p.step(Lang.t("Готово: ", "Done: ") + out.length() / (1024 * 1024) + Lang.t(" МБ", " MB"));
         } catch (com.android.apksig.apk.ApkFormatException | java.security.GeneralSecurityException e) {
             throw new IOException(e);
         }

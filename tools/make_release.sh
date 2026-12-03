@@ -59,7 +59,7 @@ else
     echo "no server/data or no Play snapshot: release/cache not made" >&2
 fi
 # release description (GitHub release body) with the cache archive's checksum; SHA256SUMS of the files attached to the release
-CACHE_SHA=$(cut -d' ' -f1 "$CACHE/SHA256SUMS" 2>/dev/null | head -1)
+CACHE_SHA=$(cut -d' ' -f1 "$CACHE/SHA256SUMS" 2>/dev/null | head -1 || true)   # no cache made: empty (set -e + pipefail would stop here)
 sed "s/@CACHE_SHA256@/${CACHE_SHA:-see release\/cache\/SHA256SUMS}/" tools/release_notes.md > "$OUT/RELEASE_NOTES.md"
 (cd "$OUT" && sha256sum MC5-Bridge-* INSTALL.txt > SHA256SUMS)
 ls -la "$OUT" "$CACHE"

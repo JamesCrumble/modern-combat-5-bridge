@@ -18,7 +18,9 @@ import java.io.IOException;
 
 /**
  * Files of the bridge. The player puts the original game files into the shared folder {@code /sdcard/BridgeGames/<game package>/}
- * (needs "access to all files"); the bridge's own state (settings, server state, the prepared game) lives in the private folder.
+ * (Android 11+: "access to all files", MANAGE_EXTERNAL_STORAGE; Android 8-10, where that does not exist: the storage permission, and on 10
+ * the legacy storage view, requestLegacyExternalStorage in both manifests); the bridge's own state (settings, server state, the prepared
+ * game) lives in the private folder.
  * Pattern of the EW3 bridge's Storage, reduced to what the MC5 bridge needs.
  */
 final class Storage {
@@ -32,17 +34,20 @@ final class Storage {
         return GAME_PACKAGE.equals(c.getPackageName());
     }
 
-    /** Can this app read and write the shared folder right now? (API 29 keeps scoped storage: no.) */
+    /** Can this app read and write the shared folder right now? */
     static boolean hasAccess(Context c) {
         if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
-        if (Build.VERSION.SDK_INT >= 29) return false;
-        return c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        boolean granted = c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        // Android 10: the permission alone gives scoped storage; the legacy view comes from requestLegacyExternalStorage (always granted
+        // to a fresh install there, whatever the targetSdk)
+        return granted && (Build.VERSION.SDK_INT < 29 || Environment.isExternalStorageLegacy());
     }
 
     static Intent accessIntent(Context c) {
         return new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + c.getPackageName()));
     }
 
+    /** Android 11+: the "all files" screen of the system settings; Android 8-10: the storage permission dialog. */
     static void requestAccess(Activity a, int code) {
         if (Build.VERSION.SDK_INT >= 30) {
             try {
@@ -50,9 +55,26 @@ final class Storage {
             } catch (RuntimeException e) {
                 a.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             }
-        } else if (Build.VERSION.SDK_INT < 29) {
+        } else {
             a.requestPermissions(new String[] {Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE}, code);
         }
+    }
+
+    /**
+     * Android 8-10, after the permission dialog: refused with "don't ask again" makes requestPermissions silent from then on,
+     * so the app's page of the system settings is opened instead (Permissions -> Storage). Call from onRequestPermissionsResult.
+     */
+    static void afterRequest(Activity a) {
+        if (Build.VERSION.SDK_INT >= 30 || hasAccess(a)) return;
+        if (a.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return;   // 10 without legacy
+        if (!a.shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+            a.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.getPackageName())));
+        }
+    }
+
+    /** "к/ко всем файлам", as the access is called on this Android: "all files" exists from Android 11, before it is the storage permission. */
+    static String accessTo() {
+        return Build.VERSION.SDK_INT >= 30 ? Lang.t("ко всем файлам", "to all files") : Lang.t("к файлам", "to files");
     }
 
     /** {@code /storage/emulated/0/BridgeGames/<package of the game>}: the same folder for the installer (A) and the combined APK (B); only meaningful with access. */

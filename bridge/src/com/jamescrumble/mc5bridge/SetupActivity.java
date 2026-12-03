@@ -25,6 +25,7 @@ import java.io.IOException;
  * The installer (A, documentation/architecture.md): takes the original game files from {@code BridgeGames/<package of the game>/} (base.apk, split_config.arm64_v8a.apk),
  * builds the combined APK B on the phone with the same patcher as the PC build, signs it with the key of this device
  * ({@code patched-apk.key} in the same folder), installs it and offers to remove itself. B (package of the game) has its own screen and the server.
+ * Language: the system's ({@link Lang}); the choice in the settings belongs to B.
  */
 public final class SetupActivity extends Activity {
     private static final int BG = 0xFF12161A, FG = 0xFFE6E6E6, DIM = 0xFF9AA4AD, WARN = 0xFFFFB74D;
@@ -47,8 +48,10 @@ public final class SetupActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(px(20), px(16), px(20), px(24));
-        col.addView(text("Modern Combat 5 — установка", 22, FG, true));
-        col.addView(text("Положите в папку ниже два APK игры из Google Play и архив кэша, нажмите «Установить игру». Мост подготовит игру на этом телефоне.", 13, DIM, false));
+        col.addView(text(Lang.t("Modern Combat 5 — установка", "Modern Combat 5 — installer"), 22, FG, true));
+        col.addView(text(Lang.t("Положите в папку ниже два APK игры из Google Play и архив кэша, нажмите «Установить игру». Мост подготовит игру на этом телефоне.",
+                "Put the two game APKs from Google Play and the cache archive in the folder below and tap “Install game”. The bridge prepares the game on this phone."),
+                13, DIM, false));
         info = text("", 14, FG, false);
         info.setPadding(0, px(14), 0, 0);
         info.setTextIsSelectable(true);
@@ -59,7 +62,7 @@ public final class SetupActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         go = new Button(this);
-        go.setText("Установить игру");
+        go.setText(Lang.t("Установить игру", "Install game"));
         go.setOnClickListener(v -> start());
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -74,6 +77,11 @@ public final class SetupActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        refresh();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == 2) Storage.afterRequest(this);   // 2: storage (Storage.requestAccess); 3: notifications
         refresh();
     }
 
@@ -99,33 +107,40 @@ public final class SetupActivity extends Activity {
     private void refresh() {
         StringBuilder sb = new StringBuilder();
         File folder = Storage.shared(this);
-        sb.append("Папка: ").append(folder.getPath()).append('\n');
+        sb.append(Lang.t("Папка: ", "Folder: ")).append(folder.getPath()).append('\n');
         if (!Storage.hasAccess(this)) {
-            sb.append("Нет доступа ко всем файлам — он нужен, чтобы брать файлы из этой папки. Нажмите «Установить игру», чтобы разрешить.\n");
+            sb.append(Lang.t("Нет доступа " + Storage.accessTo() + " — он нужен, чтобы брать файлы из этой папки. Нажмите «Установить игру», чтобы разрешить.\n",
+                    "No access " + Storage.accessTo() + ": it is needed to take the files from this folder. Tap “Install game” to allow it.\n"));
         } else {
             folder.mkdirs();                    // the player puts the files here: the folder must exist once access is granted
             File[] apks = Storage.gameApks(folder);
-            sb.append(line(apks[0], "base.apk (APK игры)"));
-            sb.append(line(apks[1], "split_config.arm64_v8a.apk (библиотеки игры)"));
+            sb.append(line(apks[0], Lang.t("base.apk (APK игры)", "base.apk (game APK)")));
+            sb.append(line(apks[1], Lang.t("split_config.arm64_v8a.apk (библиотеки игры)", "split_config.arm64_v8a.apk (game libraries)")));
             File zip = DataImport.cacheZip(folder);
             boolean dirs = new File(folder, "internal").isDirectory() || new File(folder, "external").isDirectory();
-            sb.append(zip != null ? "✓ кэш игры: " + zip.getName() + " (" + zip.length() / (1024 * 1024) + " МБ)\n"
-                    : dirs ? "✓ данные игры (internal/, external/)\n" : "✗ нет кэша игры (MC5-cache-….zip) — см. INSTALL.txt\n" + DataImport.explain(folder) + "\n");
-            if (zip == null && Backend.serverData(folder, null, null) == null) sb.append("✗ нет данных сервера (они в архиве кэша) — см. INSTALL.txt\n");
-            sb.append(new File(folder, "patched-apk.key").isFile() ? "✓ ключ подписи (patched-apk.key)\n" : "· ключ подписи будет создан\n");
+            sb.append(zip != null ? Lang.t("✓ кэш игры: ", "✓ game cache: ") + zip.getName() + " (" + zip.length() / (1024 * 1024) + Lang.t(" МБ)\n", " MB)\n")
+                    : dirs ? Lang.t("✓ данные игры (internal/, external/)\n", "✓ game data (internal/, external/)\n")
+                    : Lang.t("✗ нет кэша игры (MC5-cache-….zip) — см. INSTALL.txt\n", "✗ no game cache (MC5-cache-….zip), see INSTALL.txt\n") + DataImport.explain(folder) + "\n");
+            if (zip == null && Backend.serverData(folder, null, null) == null) {
+                sb.append(Lang.t("✗ нет данных сервера (они в архиве кэша) — см. INSTALL.txt\n", "✗ no server data (it is in the cache archive), see INSTALL.txt\n"));
+            }
+            sb.append(new File(folder, "patched-apk.key").isFile() ? Lang.t("✓ ключ подписи (patched-apk.key)\n", "✓ signing key (patched-apk.key)\n")
+                    : Lang.t("· ключ подписи будет создан\n", "· a signing key will be created\n"));
         }
         PackageInfo pi = installed();
-        sb.append(pi == null ? "Игра не установлена." : "Игра установлена: версия " + pi.versionName + ".");
+        sb.append(pi == null ? Lang.t("Игра не установлена.", "The game is not installed.")
+                : Lang.t("Игра установлена: версия ", "Game installed: version ") + pi.versionName + ".");
         info.setText(sb.toString());
         go.setEnabled(!busy);
     }
 
     private static String line(File f, String name) {
-        return f != null && f.isFile() ? "✓ " + name + ": " + f.getName() + " (" + f.length() / (1024 * 1024) + " МБ)\n" : "✗ нет " + name + "\n";
+        return f != null && f.isFile() ? "✓ " + name + ": " + f.getName() + " (" + f.length() / (1024 * 1024) + Lang.t(" МБ)\n", " MB)\n")
+                : Lang.t("✗ нет ", "✗ no ") + name + "\n";
     }
 
     private void log(final String m) {
-        BridgeLog.i(getApplicationContext(), "[установка] " + m);
+        BridgeLog.i(getApplicationContext(), Lang.t("[установка] ", "[install] ") + m);
         runOnUiThread(() -> steps.setText(steps.getText() + (steps.length() > 0 ? "\n" : "") + m));
     }
 
@@ -136,28 +151,34 @@ public final class SetupActivity extends Activity {
         File[] apks = Storage.gameApks(folder);
         final File base = apks[0], arm = apks[1];
         if (base == null || arm == null) {
-            new AlertDialog.Builder(this).setMessage("В папке\n" + folder.getPath() + "\nдолжны лежать два APK игры Modern Combat 5 6.0.12a из Google Play: "
-                    + "основной (base.apk) и split_config.arm64_v8a.apk. Имена файлов не важны.")
+            new AlertDialog.Builder(this).setMessage(Lang.t("В папке\n" + folder.getPath() + "\nдолжны лежать два APK игры Modern Combat 5 6.0.12a из Google Play: "
+                            + "основной (base.apk) и split_config.arm64_v8a.apk. Имена файлов не важны.",
+                    "The folder\n" + folder.getPath() + "\nmust hold the two APKs of Modern Combat 5 6.0.12a from Google Play: "
+                            + "the main one (base.apk) and split_config.arm64_v8a.apk. The file names do not matter."))
                     .setPositiveButton("OK", null).show();
             return;
         }
         if (!getPackageManager().canRequestPackageInstalls()) {       // asked before the long build, not after it
-            new AlertDialog.Builder(this).setTitle("Нужно разрешение")
-                    .setMessage("Чтобы поставить подготовленную игру, разрешите этому приложению устанавливать приложения (один раз). "
-                            + "Откроется окно настроек; включите переключатель и вернитесь назад.")
-                    .setPositiveButton("Открыть настройки", (d, w) -> startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            new AlertDialog.Builder(this).setTitle(Lang.t("Нужно разрешение", "Permission needed"))
+                    .setMessage(Lang.t("Чтобы поставить подготовленную игру, разрешите этому приложению устанавливать приложения (один раз). "
+                                    + "Откроется окно настроек; включите переключатель и вернитесь назад.",
+                            "To install the prepared game, allow this app to install apps (once). "
+                                    + "The settings screen opens: turn the switch on and go back."))
+                    .setPositiveButton(Lang.t("Открыть настройки", "Open settings"), (d, w) -> startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                             Uri.parse("package:" + getPackageName()))))
-                    .setNegativeButton("Отмена", null).show();
+                    .setNegativeButton(Lang.t("Отмена", "Cancel"), null).show();
             return;
         }
         final boolean haveB = installed() != null;
         final File keyFile = new File(folder, "patched-apk.key");
         if (haveB && !keyFile.isFile()) {
-            new AlertDialog.Builder(this).setTitle("Ключ подписи не найден")
-                    .setMessage("Игра уже установлена, но файла patched-apk.key нет. Новую версию можно поставить только после удаления установленной, "
-                            + "и сохранения игры могут не подхватиться.\n\nПродолжить?")
-                    .setPositiveButton("Продолжить", (d, w) -> build(base, arm, keyFile, true))
-                    .setNegativeButton("Отмена", null).show();
+            new AlertDialog.Builder(this).setTitle(Lang.t("Ключ подписи не найден", "Signing key not found"))
+                    .setMessage(Lang.t("Игра уже установлена, но файла patched-apk.key нет. Новую версию можно поставить только после удаления установленной, "
+                                    + "и сохранения игры могут не подхватиться.\n\nПродолжить?",
+                            "The game is already installed, but there is no patched-apk.key. The new version can only be installed after removing the "
+                                    + "installed one, and the game's saves may not carry over.\n\nContinue?"))
+                    .setPositiveButton(Lang.t("Продолжить", "Continue"), (d, w) -> build(base, arm, keyFile, true))
+                    .setNegativeButton(Lang.t("Отмена", "Cancel"), null).show();
             return;
         }
         build(base, arm, keyFile, false);
@@ -167,15 +188,16 @@ public final class SetupActivity extends Activity {
         busy = true;
         go.setEnabled(false);
         steps.setText("");
-        BridgeLog.session(getApplicationContext(), "установщик");
-        BridgeLog.i(getApplicationContext(), "[установка] APK игры: " + base.getName() + " (" + base.length() + " Б), " + arm.getName() + " (" + arm.length() + " Б)");
+        BridgeLog.session(getApplicationContext(), Lang.t("установщик", "installer"));
+        BridgeLog.i(getApplicationContext(), Lang.t("[установка] APK игры: ", "[install] game APKs: ") + base.getName() + " (" + base.length() + Lang.t(" Б), ", " B), ")
+                + arm.getName() + " (" + arm.length() + Lang.t(" Б)", " B)"));
         new Thread(() -> {
             try {
                 Keys keys;
                 if (keyFile.isFile()) {
                     keys = Keys.load(keyFile);
                 } else {
-                    log("Создаю ключ подписи");
+                    log(Lang.t("Создаю ключ подписи", "Creating the signing key"));
                     keys = Keys.create("MC5 Bridge");
                     keys.save(keyFile);
                 }
@@ -187,8 +209,8 @@ public final class SetupActivity extends Activity {
                 builtApk = out;
                 runOnUiThread(() -> { if (removeOld) uninstallOld(); else install(); });
             } catch (Throwable t) {
-                BridgeLog.e(getApplicationContext(), "[установка] Ошибка сборки игры", t);
-                runOnUiThread(() -> steps.setText(steps.getText() + "\nОшибка: " + t.getMessage()));
+                BridgeLog.e(getApplicationContext(), Lang.t("[установка] Ошибка сборки игры", "[install] Building the game failed"), t);
+                runOnUiThread(() -> steps.setText(steps.getText() + Lang.t("\nОшибка: ", "\nError: ") + t.getMessage()));
                 runOnUiThread(() -> { busy = false; refresh(); });
             }
         }, "bridge-patch").start();
@@ -205,7 +227,7 @@ public final class SetupActivity extends Activity {
     }
 
     private void uninstallOld() {
-        log("Удаляю установленную игру (подтвердите в окне Android)");
+        log(Lang.t("Удаляю установленную игру (подтвердите в окне Android)", "Removing the installed game (confirm in the Android dialog)"));
         afterUninstall = this::install;
         Intent i = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:" + Storage.GAME_PACKAGE));
         i.putExtra(Intent.EXTRA_RETURN_RESULT, true);
@@ -216,27 +238,29 @@ public final class SetupActivity extends Activity {
         super.onActivityResult(code, result, data);
         if (code == 7) {
             if (installed() == null && afterUninstall != null) { Runnable r = afterUninstall; afterUninstall = null; r.run(); }
-            else { log("Удаление отменено, установка остановлена."); busy = false; refresh(); }
+            else { log(Lang.t("Удаление отменено, установка остановлена.", "Removal cancelled, installation stopped.")); busy = false; refresh(); }
         }
     }
 
     private void install() {
-        log("Установка (подтвердите в окне Android)");
+        log(Lang.t("Установка (подтвердите в окне Android)", "Installing (confirm in the Android dialog)"));
         try {
             Installer.install(this, builtApk, (ok, msg) -> runOnUiThread(() -> {
                 busy = false;
                 builtApk.delete();
                 refresh();
-                if (!ok) { log("Установка не удалась: " + msg); return; }
-                log("Готово: игра установлена.");
-                new AlertDialog.Builder(this).setTitle("Игра установлена")
-                        .setMessage("Теперь у игры свой экран моста и сервер. Это приложение-установщик больше не нужно: удалить его? "
-                                + "(Оно понадобится снова только для обновления.)")
-                        .setPositiveButton("Удалить", (d, w) -> startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName()))))
-                        .setNegativeButton("Оставить", null).show();
+                if (!ok) { log(Lang.t("Установка не удалась: ", "Installation failed: ") + msg); return; }
+                log(Lang.t("Готово: игра установлена.", "Done: the game is installed."));
+                new AlertDialog.Builder(this).setTitle(Lang.t("Игра установлена", "Game installed"))
+                        .setMessage(Lang.t("Теперь у игры свой экран моста и сервер. Это приложение-установщик больше не нужно: удалить его? "
+                                        + "(Оно понадобится снова только для обновления.)",
+                                "The game now has its own bridge screen and server. This installer app is no longer needed: remove it? "
+                                        + "(You will only need it again to update.)"))
+                        .setPositiveButton(Lang.t("Удалить", "Remove"), (d, w) -> startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName()))))
+                        .setNegativeButton(Lang.t("Оставить", "Keep"), null).show();
             }));
         } catch (IOException e) {
-            log("Ошибка установки: " + e.getMessage());
+            log(Lang.t("Ошибка установки: ", "Installation error: ") + e.getMessage());
             busy = false;
             refresh();
         }

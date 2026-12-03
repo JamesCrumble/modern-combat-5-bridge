@@ -16,7 +16,8 @@ import java.util.List;
 public final class Axml {
     static final int NONE = -1;
     public static final int RID_NAME = 0x01010003, RID_LABEL = 0x01010001, RID_EXPORTED = 0x01010010, RID_ORIENT = 0x0101001e, RID_VALUE = 0x01010024,
-            RID_MAXSDK = 0x01010271, RID_FGS = 0x01010599, RID_CLEARTEXT = 0x010104ec, RID_EXTRACT = 0x010104ea, RID_DEBUGGABLE = 0x0101000f;
+            RID_MAXSDK = 0x01010271, RID_FGS = 0x01010599, RID_CLEARTEXT = 0x010104ec, RID_EXTRACT = 0x010104ea, RID_DEBUGGABLE = 0x0101000f,
+            RID_LEGACY_STORAGE = 0x01010603;
     static final int T_STRING = 0x03, T_INT_DEC = 0x10, T_INT_HEX = 0x11, T_BOOL = 0x12;
 
     private final List<String> strs = new ArrayList<>();
@@ -315,10 +316,11 @@ public final class Axml {
         attrName(RID_NAME, "name"); attrName(RID_LABEL, "label"); attrName(RID_EXPORTED, "exported"); attrName(RID_ORIENT, "screenOrientation");
         attrName(RID_VALUE, "value"); attrName(RID_MAXSDK, "maxSdkVersion"); attrName(RID_FGS, "foregroundServiceType");
         attrName(RID_CLEARTEXT, "usesCleartextTraffic"); attrName(RID_EXTRACT, "extractNativeLibs"); attrName(RID_DEBUGGABLE, "debuggable");
+        attrName(RID_LEGACY_STORAGE, "requestLegacyExternalStorage");
     }
 
     /**
-     * Applies a manifest spec (bridge/manifest_add.txt): `perm NAME [max=N]`, `app-bool cleartext|extract|debuggable 0|1`,
+     * Applies a manifest spec (bridge/manifest_add.txt): `perm NAME [max=N]`, `app-bool cleartext|extract|debuggable|legacystorage 0|1`,
      * `service|activity NAME [exported=0|1] [fgs=0xNN] [orient=N] [launcher] [label="Text"]`, `property NAME VALUE...`, `unlauncher NAME`.
      */
     public void applySpec(String spec) throws IOException {
@@ -342,6 +344,7 @@ public final class Axml {
                         case "cleartext": setAppBool(RID_CLEARTEXT, "usesCleartextTraffic", v); break;
                         case "extract": setAppBool(RID_EXTRACT, "extractNativeLibs", v); break;
                         case "debuggable": setAppBool(RID_DEBUGGABLE, "debuggable", v); break;
+                        case "legacystorage": setAppBool(RID_LEGACY_STORAGE, "requestLegacyExternalStorage", v); break;
                         default: throw new IOException("app-bool: unknown attribute " + p[1]);
                     }
                     break;

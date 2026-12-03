@@ -15,6 +15,8 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -23,8 +25,8 @@ import android.widget.Toast;
 import java.io.File;
 
 /**
- * Launcher screen of the bridge (layout and widgets after the EW3 bridge's SettingsActivity): the state of the game, the server mode, debugging, and
- * "Играть", which starts the backend (embedded server or forwarders) and then the game.
+ * Launcher screen of the bridge (layout and widgets after the EW3 bridge's SettingsActivity): the bridge's language, the state of the game, the server
+ * mode, debugging, and "Играть" / "Play", which starts the backend (embedded server or forwarders) and then the game.
  */
 public final class SettingsActivity extends Activity {
     private static final int BG = Color.rgb(18, 22, 26), FG = Color.rgb(230, 235, 238), DIM = Color.rgb(140, 150, 156),
@@ -36,6 +38,8 @@ public final class SettingsActivity extends Activity {
     private EditText serverAddr;
     private boolean hadAccess, asked;
     private AlertDialog busy;
+    /** Unsaved settings carried over the recreate() of a language switch. */
+    private static Settings keep;
 
     @Override protected void onCreate(Bundle state) {
         // the theme is set here, not in the manifest: in the combined APK the manifest is the game's (no bridge resources)
@@ -45,35 +49,43 @@ public final class SettingsActivity extends Activity {
         getWindow().setStatusBarColor(0xFF12161A);
         getWindow().setNavigationBarColor(0xFF12161A);
         dp = getResources().getDisplayMetrics().density;
-        settings = Settings.load(this);
+        settings = Settings.load(this);   // also applies the saved language
+        if (keep != null) { settings = keep; keep = null; }
         GameWatch.install(this);
         BridgeLog.hookCrashes(this);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(px(20), px(16), px(20), px(24));
-        col.addView(text("Modern Combat 5 — мост", 22, FG, true));
-        col.addView(text("Сервер и запуск игры на этом телефоне. Настрой и нажми «Играть».", 13, DIM, false));
+        col.addView(text(Lang.t("Modern Combat 5 — мост", "Modern Combat 5 — bridge"), 22, FG, true));
+        col.addView(text(Lang.t("Сервер и запуск игры на этом телефоне. Настрой и нажми «Играть».",
+                "Server and game launcher on this phone. Set it up and tap “Play”."), 13, DIM, false));
         folderInfo = text("", 12, DIM, false);
         folderInfo.setPadding(0, px(6), 0, 0);
         col.addView(folderInfo);
 
-        col.addView(section("Игра"));
+        col.addView(section("Язык · Language"));   // in both languages: found whichever is on
+        col.addView(languages());
+
+        col.addView(section(Lang.t("Игра", "Game")));
         gameInfo = text("", 14, FG, false);
         gameInfo.setPadding(0, px(6), 0, 0);
         col.addView(gameInfo);
 
-        col.addView(section("Сервер"));
-        notifyInfo = text("Уведомления выключены: Android может остановить сервер, когда игра свёрнута. Нажмите здесь, чтобы разрешить уведомления.",
-                13, WARN, false);
+        col.addView(section(Lang.t("Сервер", "Server")));
+        notifyInfo = text(Lang.t("Уведомления выключены: Android может остановить сервер, когда игра свёрнута. Нажмите здесь, чтобы разрешить уведомления.",
+                "Notifications are off: Android may stop the server while the game is in the background. Tap here to allow notifications."), 13, WARN, false);
         notifyInfo.setPadding(0, px(8), 0, px(2));
         notifyInfo.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())));
         col.addView(notifyInfo);
-        col.addView(toggle("Подключаться к другому серверу", Settings.SERVER_CUSTOM,
+        col.addView(toggle(Lang.t("Подключаться к другому серверу", "Connect to another server"), Settings.SERVER_CUSTOM, Lang.t(
                 "Выкл: игра работает со встроенным сервером (он запускается этим приложением). Вкл: игра подключается к серверу по адресу ниже "
                         + "(например, второй телефон с этим мостом или компьютер с server/mc5server.py), встроенный сервер не запускается. "
-                        + "Нужен IPv4-адрес; порты те же, что у встроенного: 18080, 18443, 33508, 33600–33602."));
+                        + "Нужен IPv4-адрес; порты те же, что у встроенного: 18080, 18443, 33508, 33600–33602.",
+                "Off: the game uses the built-in server (this app starts it). On: the game connects to the server at the address below "
+                        + "(for example a second phone with this bridge, or a computer running server/mc5server.py); the built-in server does not start. "
+                        + "Needs an IPv4 address; the ports are the built-in server's: 18080, 18443, 33508, 33600–33602.")));
         serverAddr = new EditText(this);
         serverAddr.setHint("192.168.1.20");
         serverAddr.setText(settings.get(Settings.SERVER_ADDR));
@@ -94,35 +106,39 @@ public final class SettingsActivity extends Activity {
             }
         });
         col.addView(serverAddr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(toggle("Доступ из локальной сети", Settings.SERVER_LAN,
+        col.addView(toggle(Lang.t("Доступ из локальной сети", "Access from the local network"), Settings.SERVER_LAN, Lang.t(
                 "Выкл: встроенный сервер слушает только этот телефон (127.0.0.1). Вкл: сервер виден в домашней сети, и другой телефон с этим мостом "
                         + "может подключиться к нему («Подключаться к другому серверу» на втором телефоне). Работа в фоне держится уведомлением; "
-                        + "в этом режиме телефон не засыпает, пока сервер запущен. Применяется после перезапуска моста (приложение перезапустит себя)."));
+                        + "в этом режиме телефон не засыпает, пока сервер запущен. Применяется после перезапуска моста (приложение перезапустит себя).",
+                "Off: the built-in server listens to this phone only (127.0.0.1). On: the server is visible on the home network, and another phone with "
+                        + "this bridge can connect to it (“Connect to another server” on the second phone). A notification keeps it running in the background; "
+                        + "in this mode the phone does not sleep while the server runs. Takes effect after the bridge restarts (the app restarts itself).")));
         serverInfo = text("", 13, FG, false);
         serverInfo.setTextIsSelectable(true);
         serverInfo.setPadding(0, px(6), 0, 0);
         col.addView(serverInfo);
         applyCustomState();
 
-        col.addView(section("Отладка"));
-        col.addView(toggle("Подробный журнал сервера", Settings.SERVER_DEBUG,
-                "Включает подробный журнал HTTP-сервера (uvicorn debug). Нужен только для поиска ошибок; применяется после перезапуска моста."));
-        Button log = button("Показать журнал сервера");
+        col.addView(section(Lang.t("Отладка", "Debugging")));
+        col.addView(toggle(Lang.t("Подробный журнал сервера", "Verbose server log"), Settings.SERVER_DEBUG, Lang.t(
+                "Включает подробный журнал HTTP-сервера (uvicorn debug). Нужен только для поиска ошибок; применяется после перезапуска моста.",
+                "Turns on the verbose log of the HTTP server (uvicorn debug). Only needed to track down errors; takes effect after the bridge restarts.")));
+        Button log = button(Lang.t("Показать журнал сервера", "Show server log"));
         log.setOnClickListener(v -> showLog());
         col.addView(log);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button reset = button("Вернуть как было");
+        Button reset = button(Lang.t("Вернуть как было", "Reset"));
         reset.setOnClickListener(v -> {
             settings.v.clear();
             settings.save(this);
             recreate();
         });
-        Button saveOnly = button("Сохранить");
-        saveOnly.setOnClickListener(v -> { if (save()) Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show(); });
-        Button play = button("Играть");
+        Button saveOnly = button(Lang.t("Сохранить", "Save"));
+        saveOnly.setOnClickListener(v -> { if (save()) Toast.makeText(this, Lang.t("Сохранено", "Saved"), Toast.LENGTH_SHORT).show(); });
+        Button play = button(Lang.t("Играть", "Play"));
         play.setOnClickListener(v -> { if (save()) play(); });
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -151,27 +167,32 @@ public final class SettingsActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == 2) Storage.afterRequest(this);   // 2: storage (Storage.requestAccess); 3: notifications
         refresh();
     }
 
     private void refresh() {
         if (gameInfo == null) return;
         File shared = Storage.shared(this);
-        folderInfo.setText("Папка для файлов игры: " + shared.getPath() + (Storage.hasAccess(this) ? ""
-                : "\n(нет доступа ко всем файлам: нажмите «Играть» или откройте настройки приложения и разрешите)"));
+        folderInfo.setText(Lang.t("Папка для файлов игры: ", "Folder for the game files: ") + shared.getPath() + (Storage.hasAccess(this) ? ""
+                : Lang.t("\n(нет доступа " + Storage.accessTo() + ": нажмите «Играть» или откройте настройки приложения и разрешите)",
+                        "\n(no access " + Storage.accessTo() + ": tap “Play” or open the app settings and allow it)")));
         gameInfo.setText(gameState());
         showServer();
     }
 
     /** Is the game installed, and which one. */
     private String gameState() {
-        if (Storage.combined(this)) return "Игра встроена в это приложение.";
+        if (Storage.combined(this)) return Lang.t("Игра встроена в это приложение.", "The game is built into this app.");
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(Storage.GAME_PACKAGE, 0);
-            return "Игра установлена: версия " + pi.versionName + " (код " + pi.getLongVersionCode() + ").";
+            return Lang.t("Игра установлена: версия " + pi.versionName + " (код " + pi.getLongVersionCode() + ").",
+                    "Game installed: version " + pi.versionName + " (code " + pi.getLongVersionCode() + ").");
         } catch (Exception e) {
-            return "Игра не установлена. Положите оригинальные APK из Google Play (base.apk и split_config.arm64_v8a.apk) в папку выше "
-                    + "и установите игру мостом-установщиком (MC5-Bridge-<версия>.apk).";
+            return Lang.t("Игра не установлена. Положите оригинальные APK из Google Play (base.apk и split_config.arm64_v8a.apk) в папку выше "
+                            + "и установите игру мостом-установщиком (MC5-Bridge-<версия>.apk).",
+                    "The game is not installed. Put the original APKs from Google Play (base.apk and split_config.arm64_v8a.apk) in the folder above "
+                            + "and install the game with the installer bridge (MC5-Bridge-<version>.apk).");
         }
     }
 
@@ -181,18 +202,20 @@ public final class SettingsActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         if (settings.custom()) {
             String a = settings.get(Settings.SERVER_ADDR);
-            sb.append(Settings.validIpv4(a) ? "Игра подключится к серверу " + a + " (встроенный не запускается)" : "Введите IPv4-адрес сервера");
+            sb.append(Settings.validIpv4(a) ? Lang.t("Игра подключится к серверу " + a + " (встроенный не запускается)",
+                    "The game will connect to the server " + a + " (the built-in one does not start)")
+                    : Lang.t("Введите IPv4-адрес сервера", "Enter the server's IPv4 address"));
         } else {
-            sb.append("Встроенный сервер: 127.0.0.1:18080 (только этот телефон)");
+            sb.append(Lang.t("Встроенный сервер: 127.0.0.1:18080 (только этот телефон)", "Built-in server: 127.0.0.1:18080 (this phone only)"));
             if (settings.on(Settings.SERVER_LAN)) {
                 sb.setLength(0);
-                sb.append("Встроенный сервер виден в сети");
+                sb.append(Lang.t("Встроенный сервер виден в сети", "The built-in server is visible on the network"));
                 java.util.List<String> ips = ServerService.addresses();
-                if (ips.isEmpty()) sb.append("\nПодключитесь к Wi-Fi: адрес появится здесь");
-                for (String ip : ips) sb.append("\nНа втором телефоне введите адрес: ").append(ip);
+                if (ips.isEmpty()) sb.append(Lang.t("\nПодключитесь к Wi-Fi: адрес появится здесь", "\nConnect to Wi-Fi: the address will show here"));
+                for (String ip : ips) sb.append(Lang.t("\nНа втором телефоне введите адрес: ", "\nOn the second phone enter the address: ")).append(ip);
             }
         }
-        if (Backend.started()) sb.append("\nСейчас работает: ").append(Backend.key());
+        if (Backend.started()) sb.append(Lang.t("\nСейчас работает: ", "\nRunning now: ")).append(Backend.key());
         if (!Backend.error().isEmpty()) sb.append("\n").append(Backend.error());
         serverInfo.setText(sb.toString());
     }
@@ -206,11 +229,12 @@ public final class SettingsActivity extends Activity {
 
     private boolean save() {
         if (settings.custom() && !Settings.validIpv4(settings.get(Settings.SERVER_ADDR))) {
-            Toast.makeText(this, "Введите IPv4-адрес сервера, например 192.168.1.20", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Lang.t("Введите IPv4-адрес сервера, например 192.168.1.20", "Enter the server's IPv4 address, for example 192.168.1.20"),
+                    Toast.LENGTH_LONG).show();
             return false;
         }
         if (!settings.save(this)) {
-            Toast.makeText(this, "Не удалось сохранить настройки", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Lang.t("Не удалось сохранить настройки", "Could not save the settings"), Toast.LENGTH_LONG).show();
             return false;
         }
         return true;
@@ -220,11 +244,13 @@ public final class SettingsActivity extends Activity {
         if (asked) return;
         asked = true;
         new AlertDialog.Builder(this)
-                .setTitle("Доступ ко всем файлам")
-                .setMessage("Чтобы брать оригинальные файлы игры и данные из удобной папки\n" + Storage.shared(this).getPath()
-                        + "\nприложению нужен доступ ко всем файлам.")
-                .setPositiveButton("Разрешить", (d, w) -> Storage.requestAccess(this, 2))
-                .setNegativeButton("Позже", null)
+                .setTitle(Lang.t("Доступ ", "Access ") + Storage.accessTo())
+                .setMessage(Lang.t("Чтобы брать оригинальные файлы игры и данные из удобной папки\n" + Storage.shared(this).getPath()
+                                + "\nприложению нужен доступ " + Storage.accessTo() + ".",
+                        "To take the original game files and data from a convenient folder\n" + Storage.shared(this).getPath()
+                                + "\nthe app needs access " + Storage.accessTo() + "."))
+                .setPositiveButton(Lang.t("Разрешить", "Allow"), (d, w) -> Storage.requestAccess(this, 2))
+                .setNegativeButton(Lang.t("Позже", "Later"), null)
                 .show();
     }
 
@@ -239,26 +265,30 @@ public final class SettingsActivity extends Activity {
         if (Storage.combined(this) && DataImport.pending(this)) { importData(); return; }
         if (GameWatch.running()) { launchGame(); return; }              // the game is open: back to it, a second one would close itself
         if (GameWatch.ended()) {                                         // the game ran in this process and was closed: only a new process starts it
-            new AlertDialog.Builder(this).setMessage("Игра была закрыта, а мост остался работать. Мост перезапустится — если экран не откроется сам, "
-                    + "откройте приложение и нажмите «Играть».").setCancelable(false)
+            new AlertDialog.Builder(this).setMessage(Lang.t("Игра была закрыта, а мост остался работать. Мост перезапустится — если экран не откроется сам, "
+                            + "откройте приложение и нажмите «Играть».",
+                    "The game was closed while the bridge kept running. The bridge will restart; if its screen does not open by itself, "
+                            + "open the app and tap “Play”.")).setCancelable(false)
                     .setPositiveButton("OK", (d, w) -> Backend.restartProcess(getApplicationContext())).show();
             return;
         }
-        busy = new AlertDialog.Builder(this).setTitle(settings.custom() ? "Подключение" : "Запуск")
-                .setMessage(settings.custom() ? "Подключаюсь к серверу " + settings.get(Settings.SERVER_ADDR) + "…" : "Запускаю сервер…").setCancelable(false).create();
+        busy = new AlertDialog.Builder(this).setTitle(settings.custom() ? Lang.t("Подключение", "Connecting") : Lang.t("Запуск", "Starting"))
+                .setMessage(settings.custom() ? Lang.t("Подключаюсь к серверу ", "Connecting to the server ") + settings.get(Settings.SERVER_ADDR) + "…"
+                        : Lang.t("Запускаю сервер…", "Starting the server…")).setCancelable(false).create();
         busy.show();
         final Settings s = settings;
         new Thread(() -> {
             String err = Backend.start(getApplicationContext(), s);
             if ("restart".equals(err)) {
                 runOnUiThread(() -> {
-                    busy.setMessage("Настройки сервера изменены, мост перезапускается. Нажмите «Играть» ещё раз.");
+                    busy.setMessage(Lang.t("Настройки сервера изменены, мост перезапускается. Нажмите «Играть» ещё раз.",
+                            "The server settings changed; the bridge is restarting. Tap “Play” again."));
                     new android.os.Handler().postDelayed(() -> Backend.restartProcess(getApplicationContext()), 800);
                 });
                 return;
             }
             if (err != null) {
-                BridgeLog.i(getApplicationContext(), "Не запущено: " + err);
+                BridgeLog.i(getApplicationContext(), Lang.t("Не запущено: ", "Not started: ") + err);
                 runOnUiThread(() -> { busy.dismiss(); refresh(); showMessage(err); });
                 return;
             }
@@ -270,13 +300,15 @@ public final class SettingsActivity extends Activity {
                 if (!s.custom() && !PyHost.running()) break;
             }
             final boolean ready = ok;
-            BridgeLog.i(getApplicationContext(), ready ? "Сервер отвечает, запускаю игру" : "Сервер не ответил" + (s.custom() ? " (" + s.get(Settings.SERVER_ADDR) + ")" : ""));
+            BridgeLog.i(getApplicationContext(), ready ? Lang.t("Сервер отвечает, запускаю игру", "Server answers, starting the game")
+                    : Lang.t("Сервер не ответил", "Server did not answer") + (s.custom() ? " (" + s.get(Settings.SERVER_ADDR) + ")" : ""));
             runOnUiThread(() -> {
                 busy.dismiss();
                 refresh();
                 if (!ready) {
-                    showMessage(s.custom() ? "Сервер " + s.get(Settings.SERVER_ADDR) + " не отвечает на порту 18080. Проверьте адрес и что сервер запущен."
-                            : "Встроенный сервер не запустился. Журнал: «Показать журнал сервера».");
+                    showMessage(s.custom() ? Lang.t("Сервер " + s.get(Settings.SERVER_ADDR) + " не отвечает на порту 18080. Проверьте адрес и что сервер запущен.",
+                                    "The server " + s.get(Settings.SERVER_ADDR) + " does not answer on port 18080. Check the address and that the server is running.")
+                            : Lang.t("Встроенный сервер не запустился. Журнал: «Показать журнал сервера».", "The built-in server did not start. See “Show server log”."));
                     return;
                 }
                 launchGame();
@@ -288,32 +320,34 @@ public final class SettingsActivity extends Activity {
     private void importData() {
         final TextView msg = new TextView(this);
         msg.setPadding(px(24), px(16), px(24), px(8));
-        msg.setText("Переношу данные игры (кэш)…");
-        busy = new AlertDialog.Builder(this).setTitle("Первый запуск").setView(msg).setCancelable(false).create();
+        msg.setText(Lang.t("Переношу данные игры (кэш)…", "Moving the game data (cache)…"));
+        busy = new AlertDialog.Builder(this).setTitle(Lang.t("Первый запуск", "First start")).setView(msg).setCancelable(false).create();
         busy.show();
         new Thread(() -> {
             try {
-                BridgeLog.session(getApplicationContext(), "игра, первый запуск");
-                BridgeLog.i(getApplicationContext(), "Переношу кэш игры");
+                BridgeLog.session(getApplicationContext(), Lang.t("игра, первый запуск", "game, first start"));
+                BridgeLog.i(getApplicationContext(), Lang.t("Переношу кэш игры", "Moving the game cache"));
                 final long[] last = {0};
                 DataImport.run(getApplicationContext(), (done, total) -> {
                     long now = System.currentTimeMillis();
                     if (now - last[0] < 300) return;
                     last[0] = now;
-                    runOnUiThread(() -> msg.setText("Переношу данные игры: " + done / (1024 * 1024) + " из " + total / (1024 * 1024) + " МБ"));
+                    runOnUiThread(() -> msg.setText(Lang.t("Переношу данные игры: " + done / (1024 * 1024) + " из " + total / (1024 * 1024) + " МБ",
+                            "Moving the game data: " + done / (1024 * 1024) + " of " + total / (1024 * 1024) + " MB")));
                 });
-                BridgeLog.i(getApplicationContext(), "Кэш перенесён");
+                BridgeLog.i(getApplicationContext(), Lang.t("Кэш перенесён", "Cache moved"));
                 // the game's own SharedPreferences were already read when this process started: restart so that it sees the imported files
                 runOnUiThread(() -> {
                     busy.dismiss();
                     // Android 14+ does not let a background alarm start the screen again: the player opens the app himself
-                    new AlertDialog.Builder(this).setTitle("Данные скопированы")
-                            .setMessage("Приложение закроется. Откройте его снова и нажмите «Играть».").setCancelable(false)
+                    new AlertDialog.Builder(this).setTitle(Lang.t("Данные скопированы", "Data copied"))
+                            .setMessage(Lang.t("Приложение закроется. Откройте его снова и нажмите «Играть».", "The app will close. Open it again and tap “Play”."))
+                            .setCancelable(false)
                             .setPositiveButton("OK", (d, w) -> android.os.Process.killProcess(android.os.Process.myPid())).show();
                 });
             } catch (Exception e) {
-                BridgeLog.e(getApplicationContext(), "Не удалось перенести кэш игры", e);
-                runOnUiThread(() -> { busy.dismiss(); showMessage("Не удалось скопировать данные игры: " + e.getMessage()); });
+                BridgeLog.e(getApplicationContext(), Lang.t("Не удалось перенести кэш игры", "Could not move the game cache"), e);
+                runOnUiThread(() -> { busy.dismiss(); showMessage(Lang.t("Не удалось скопировать данные игры: ", "Could not copy the game data: ") + e.getMessage()); });
             }
         }, "bridge-data").start();
     }
@@ -324,11 +358,49 @@ public final class SettingsActivity extends Activity {
                 ? new Intent().setClassName(getPackageName(), open != null ? open.getClass().getName() : Storage.GAME_PACKAGE + ".MainActivity")
                 : getPackageManager().getLaunchIntentForPackage(Storage.GAME_PACKAGE);
         if (i == null) {
-            showMessage("Сервер работает, но игра не установлена.\n" + gameState());
+            showMessage(Lang.t("Сервер работает, но игра не установлена.\n", "The server is running, but the game is not installed.\n") + gameState());
             return;
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);   // a running game comes to the front
         startActivity(i);
+    }
+
+    /**
+     * Русский / English: the bridge's language (its screens, notification, mc5.log); the game keeps its own. Until the player picks one it follows the
+     * system ({@link Lang}). A pick is saved at once (only the language: the other unsaved changes stay unsaved and survive the recreate).
+     */
+    private View languages() {
+        RadioGroup g = new RadioGroup(this);
+        g.setOrientation(LinearLayout.HORIZONTAL);
+        g.setPadding(0, px(6), 0, 0);
+        final String[] codes = {Lang.RU, Lang.EN};
+        String[] names = {"Русский", "English"};
+        String current = Lang.ru() ? Lang.RU : Lang.EN;
+        for (int i = 0; i < codes.length; i++) {
+            RadioButton b = new RadioButton(this);
+            b.setId(View.generateViewId());
+            b.setTag(codes[i]);
+            b.setText(names[i]);
+            b.setTextColor(FG);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            b.setPadding(0, 0, px(24), 0);
+            g.addView(b);
+            if (codes[i].equals(current)) g.check(b.getId());
+        }
+        g.setOnCheckedChangeListener((group, id) -> {
+            String lang = (String) group.findViewById(id).getTag();
+            Settings saved = Settings.load(this);
+            saved.v.put(Settings.LANG, lang);
+            if (!saved.save(this)) {
+                Toast.makeText(this, Lang.t("Не удалось сохранить настройки", "Could not save the settings"), Toast.LENGTH_LONG).show();
+                return;
+            }
+            settings.v.put(Settings.LANG, lang);
+            Lang.set(lang);
+            keep = settings;
+            recreate();
+        });
+        return g;
     }
 
     private void showMessage(String m) {

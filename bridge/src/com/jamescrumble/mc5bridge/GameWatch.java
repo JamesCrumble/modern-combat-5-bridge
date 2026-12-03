@@ -73,9 +73,9 @@ final class GameWatch implements Application.ActivityLifecycleCallbacks {
         String name = a.getClass().getSimpleName();
         if (!started) {
             started = true;
-            BridgeLog.i(app, "Игра запущена" + (name.equals("MainActivity") ? "" : " (" + name + ")"));
+            BridgeLog.i(app, Lang.t("Игра запущена", "Game started") + (name.equals("MainActivity") ? "" : " (" + name + ")"));
         } else {
-            BridgeLog.i(app, "Экран игры: " + name);
+            BridgeLog.i(app, Lang.t("Экран игры: ", "Game screen: ") + name);
         }
     }
 
@@ -94,10 +94,10 @@ final class GameWatch implements Application.ActivityLifecycleCallbacks {
         if (ended || screen() != null) return;
         ended = true;
         if (Settings.load(app).on(Settings.SERVER_LAN)) {
-            BridgeLog.i(app, "Игра закрыта; процесс остаётся: сервер нужен локальной сети");
+            BridgeLog.i(app, Lang.t("Игра закрыта; процесс остаётся: сервер нужен локальной сети", "Game closed; the process stays: the local network needs the server"));
             return;
         }
-        BridgeLog.i(app, "Игра закрыта: процесс завершается, как это делает сама игра");
+        BridgeLog.i(app, Lang.t("Игра закрыта: процесс завершается, как это делает сама игра", "Game closed: the process ends, as the game itself does"));
         Backend.flushMirror(app);
         android.os.Process.killProcess(android.os.Process.myPid());
     }

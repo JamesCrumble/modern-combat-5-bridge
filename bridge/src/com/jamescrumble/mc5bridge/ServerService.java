@@ -88,9 +88,10 @@ public final class ServerService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         boolean lan = intent != null && intent.getBooleanExtra(EXTRA_LAN, false);
         String custom = intent == null ? "" : intent.getStringExtra(EXTRA_CUSTOM);
+        Settings.load(this);   // the bridge's language for the notification
         NotificationManager nm = getSystemService(NotificationManager.class);
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "Сервер игры", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("Состояние сервера Modern Combat 5: отвечает он или нет");
+        NotificationChannel ch = new NotificationChannel(CHANNEL, Lang.t("Сервер игры", "Game server"), NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription(Lang.t("Состояние сервера Modern Combat 5: отвечает он или нет", "State of the Modern Combat 5 server: answering or not"));
         nm.createNotificationChannel(ch);
 
         this.lan = lan;
@@ -121,19 +122,23 @@ public final class ServerService extends Service {
         String title;
         StringBuilder text = new StringBuilder();
         if (ok == null) {
-            title = "Modern Combat 5: проверяю сервер";
-            text.append(remote ? "Сервер " + custom : "Сервер на этом телефоне (127.0.0.1:18080)");
+            title = Lang.t("Modern Combat 5: проверяю сервер", "Modern Combat 5: checking the server");
+            text.append(remote ? Lang.t("Сервер ", "Server ") + custom : Lang.t("Сервер на этом телефоне (127.0.0.1:18080)", "Server on this phone (127.0.0.1:18080)"));
         } else if (remote) {
-            title = ok ? "Modern Combat 5: сервер отвечает" : "Modern Combat 5: нет связи с сервером";
-            text.append(ok ? "Игра подключена к серверу " + custom : "Сервер " + custom + " не отвечает на порту " + Backend.HTTP_PORT
-                    + ". Проверьте адрес и что сервер запущен.");
+            title = ok ? Lang.t("Modern Combat 5: сервер отвечает", "Modern Combat 5: server answers")
+                    : Lang.t("Modern Combat 5: нет связи с сервером", "Modern Combat 5: no connection to the server");
+            text.append(ok ? Lang.t("Игра подключена к серверу ", "The game is connected to the server ") + custom
+                    : Lang.t("Сервер " + custom + " не отвечает на порту " + Backend.HTTP_PORT + ". Проверьте адрес и что сервер запущен.",
+                            "The server " + custom + " does not answer on port " + Backend.HTTP_PORT + ". Check the address and that the server is running."));
         } else {
-            title = ok ? "Modern Combat 5: сервер работает" : "Modern Combat 5: сервер не отвечает";
-            text.append(ok ? "Сервер на этом телефоне (127.0.0.1:18080)" : "Встроенный сервер не отвечает. Что случилось — «Журнал сервера» ниже.");
+            title = ok ? Lang.t("Modern Combat 5: сервер работает", "Modern Combat 5: server is running")
+                    : Lang.t("Modern Combat 5: сервер не отвечает", "Modern Combat 5: server is not answering");
+            text.append(ok ? Lang.t("Сервер на этом телефоне (127.0.0.1:18080)", "Server on this phone (127.0.0.1:18080)")
+                    : Lang.t("Встроенный сервер не отвечает. Что случилось — «Журнал сервера» ниже.", "The built-in server is not answering. See “Server log” below for what happened."));
             if (ok && lan) {
                 List<String> ips = addresses();
-                if (ips.isEmpty()) text.append("\nЛокальная сеть: нет подключения к Wi-Fi");
-                for (String ip : ips) text.append("\nДругой телефон: сервер по адресу ").append(ip);
+                if (ips.isEmpty()) text.append(Lang.t("\nЛокальная сеть: нет подключения к Wi-Fi", "\nLocal network: no Wi-Fi connection"));
+                for (String ip : ips) text.append(Lang.t("\nДругой телефон: сервер по адресу ", "\nOther phone: the server is at ")).append(ip);
             }
         }
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
@@ -151,7 +156,7 @@ public final class ServerService extends Service {
             PendingIntent log = PendingIntent.getActivity(this, 1, new Intent(this, LogActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             b.addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource("android",
-                    android.R.drawable.ic_menu_info_details), "Журнал сервера", log).build());
+                    android.R.drawable.ic_menu_info_details), Lang.t("Журнал сервера", "Server log"), log).build());
         }
         return b.build();
     }
