@@ -120,6 +120,60 @@ class Economy:
         inv[item] = (inv.get(item) or 0) + qty
         changes[item] = inv[item]
 
+    # ---------------------------------------------------------------- rented weapons in the loadouts
+    @staticmethod
+    def owned(inv: dict, weapon: str) -> bool:
+        return (inv.get(weapon) or 0) > 0
+
+    @staticmethod
+    def rent_active(inv: dict, weapon: str, now_min: int) -> bool:
+        """A rental boost {weapon: [{expiry (minutes since the epoch), from_credit <weapon>_rent}]} that has not expired yet."""
+        return any(b.get("expiry", 0) == -1 or b.get("expiry", 0) > now_min for b in (inv.get("boosts") or {}).get(weapon) or [])
+
+    @staticmethod
+    def weapon_type(weapon: str) -> str:
+        """Letters before the digits: HG07 -> HG. A slot of a class takes weapons of its types only, so a weapon of the same type fits."""
+        return weapon.rstrip("0123456789")
+
+    def note_rented(self, prof: dict, old: dict, new: dict, prev: dict):
+        """Loadout saved (`16` kind 1): a slot that changed from an owned weapon to a rented one remembers the owned slot (weapon with
+        its attachments, camo) in prev {rented weapon: slot} (server-side state, not in the profile), so that it comes back when the
+        rental expires."""
+        inv, now_min = self.inv(prof), int(time.time() // 60)
+        for slot in ("primary", "secondary"):
+            a, b = ((old or {}).get(slot) or {}).get("weapon"), ((new or {}).get(slot) or {}).get("weapon")
+            if a and b and a != b and self.owned(inv, a) and not self.owned(inv, b) and self.rent_active(inv, b, now_min):
+                prev[b] = json.loads(json.dumps(old[slot]))
+
+    def drop_expired_rentals(self, prof: dict, prev: dict, starters: dict) -> list:
+        """Loadout slots that still hold a rented weapon whose rental has expired get an owned weapon back: the one that was there
+        before the rental (prev), else an owned weapon of the same type, the starting one (_inventory of new_profile) first.
+        The client does not do it itself: with an expired rental in the secondary slot its weapon list is empty, the slot shows the
+        primary weapon and nothing can be equipped (issue: secondary weapons not shown after TRY IT HG07 expired).
+        Returns [(loadout index, slot, old weapon, new weapon)]."""
+        inv, now_min = self.inv(prof), int(time.time() // 60)
+        out = []
+        for i, lo in enumerate((prof.get("inventory") or {}).get("loadouts") or []):
+            for slot in ("primary", "secondary"):
+                s = (lo or {}).get(slot) or {}
+                w = s.get("weapon")
+                if not w or self.owned(inv, w) or self.rent_active(inv, w, now_min):
+                    continue
+                was = prev.get(w)
+                if was and self.owned(inv, was.get("weapon") or ""):
+                    lo[slot] = json.loads(json.dumps(was))
+                else:
+                    t = self.weapon_type(w)
+                    same = sorted((k for k in inv if k != w and self.weapon_type(k) == t and k[len(t):].isdigit() and self.owned(inv, k)),
+                                  key=lambda k: (k not in starters, k))
+                    if not same:
+                        continue
+                    s["weapon"] = same[0]
+                    s["attachments"] = []   # the rented weapon's attachments; the client takes the weapon's defaults (OnePlus 11.12)
+                prev.pop(w, None)
+                out.append((i, slot, w, lo[slot]["weapon"]))
+        return out
+
     def weapon_by_id(self, fid: bytes):
         """FNV-1a id -> weapon name, or None: a catalog weapon (`weapon`, `weapon_pro`) or anything with a blueprint `<name>_bp`."""
         name = self.by_id.get(fid)

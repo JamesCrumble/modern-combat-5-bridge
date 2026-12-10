@@ -322,6 +322,7 @@ class Conn:
         events = self.srv.lo.events()
         self.send(P.frame(P.S_J, b"\0\0\0\0"))
         self.zones("profile")
+        self.expired_rentals()
         st = self.state()
         if st.pop("new", False):
             parts = self.participations(events)
@@ -333,6 +334,15 @@ class Conn:
             self.participations(events)
             self.send(P.profile(self.acc["profile"]))
             self.send(P.end())
+
+    def expired_rentals(self):
+        """Before the profile goes to the client: loadout slots with an expired rental get an owned weapon back (economy.drop_expired_rentals)."""
+        eco = self.srv.lo.economy
+        fixed = eco.drop_expired_rentals(self.acc["profile"], self.state().setdefault("rent_prev", {}), self.srv.lo.new_profile.get("_inventory") or {})
+        for i, slot, was, now in fixed:
+            self.log("loadout %d %s: rental of %s expired -> %s" % (i, slot, was, now))
+        if fixed:
+            self.srv.store.save()
 
     def on_events(self, p: bytes):
         """`16`: u8 kind + u8 arg (all recordings, documentation/protocol.md).
@@ -348,6 +358,7 @@ class Conn:
             slots = inv.get("loadouts") or []
             while len(slots) <= arg:
                 slots.append(None)
+            self.srv.lo.economy.note_rented(self.acc["profile"], slots[arg], lo, self.state().setdefault("rent_prev", {}))
             slots[arg] = lo
             inv["loadouts"] = slots
             if (lo.get("primary") or {}).get("weapon"):
