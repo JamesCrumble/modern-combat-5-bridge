@@ -6,6 +6,8 @@
  *   offset  = virtual address in the library (hex),  xreg = register number holding a `const std::string &` (x1 -> 1)
  *   suffix  :p additionally prints the register as a C string pointer instead of a std::string (char *), :s (default) = std::string,
  *           :x hex dump of 2048 bytes at the address in the register (tables in memory, e.g. the XP thresholds, documentation/protocol.md)
+ *           :k a send call (libc send/sendto/write): length x2, first 16 bytes at x1 and the caller chain as lib+offset (LR + frame pointers);
+ *              the register number is ignored. Example: who sends an AH frame — `ptrace_log <pid> libc.so <sendto>:1:k`
  * Stops with SIGINT/SIGTERM (breakpoints are removed, threads detached). If the tracer is killed hard the game gets SIGTRAP: stop it with SIGTERM.
  * Build: tools/build_ptrace_log.sh (NDK).  Threads started later are followed (PTRACE_O_TRACECLONE). A hit while another thread single-steps the same
  * address may be missed (the original instruction is put back for one step); good enough for reading logs.
@@ -157,6 +159,47 @@ static uint64_t lib_base(const char *name)
     return base;
 }
 
+/* address -> "lib+offset" through /proc/<pid>/maps (file-backed mappings only) */
+static void print_addr(uint64_t a)
+{
+    char path[64], line[512];
+    snprintf(path, sizeof path, "/proc/%d/maps", pid);
+    FILE *f = fopen(path, "r");
+    if (f) {
+        while (fgets(line, sizeof line, f)) {
+            unsigned long long lo, hi, off;
+            char name[400] = "";
+            if (sscanf(line, "%llx-%llx %*4s %llx %*s %*s %399s", &lo, &hi, &off, name) >= 3 && a >= lo && a < hi && name[0] == '/') {
+                const char *b = strrchr(name, '/');
+                printf(" %s+%llx", b ? b + 1 : name, (unsigned long long)(a - lo + off));
+                fclose(f);
+                return;
+            }
+        }
+        fclose(f);
+    }
+    printf(" %llx", (unsigned long long)a);
+}
+
+/* :k — the call that sends a buffer: length (x2), first bytes at x1, and the caller chain (LR, then the frame-pointer chain) */
+static void print_send(const struct user_regs *r)
+{
+    uint8_t b[16];
+    size_t n = r->regs[2] < sizeof b ? r->regs[2] : sizeof b;
+    printf("len=%llu ", (unsigned long long)r->regs[2]);
+    if (mem_read(r->regs[1], b, n) == 0) for (size_t i = 0; i < n; i++) printf("%02x", b[i]);
+    printf(" bt:");
+    print_addr(r->regs[30]);
+    uint64_t fp = r->regs[29];
+    for (int i = 0; i < 14 && fp; i++) {
+        uint64_t fr[2];
+        if (mem_read(fp, fr, sizeof fr) != 0) break;
+        print_addr(fr[1]);
+        if (fr[0] <= fp) break;
+        fp = fr[0];
+    }
+}
+
 static void seize_all(void)
 {
     char path[64];
@@ -193,7 +236,7 @@ int main(int argc, char **argv)
     for (int i = 3; i < argc && nbp < MAXBP; i++) {
         unsigned long long off; int reg = 1; char mode = 's';
         if (sscanf(argv[i], "%llx:%d:%c", &off, &reg, &mode) < 2) { fprintf(stderr, "bad breakpoint %s\n", argv[i]); return 2; }
-        bps[nbp].addr = base + off; bps[nbp].reg = reg; bps[nbp].ptr = (mode == 'p'); bps[nbp].hex = (mode == 'x'); nbp++;
+        bps[nbp].addr = base + off; bps[nbp].reg = reg; bps[nbp].ptr = (mode == 'p'); bps[nbp].hex = (mode == 'x') ? 1 : (mode == 'k') ? 2 : 0; nbp++;
     }
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/mem", pid);
@@ -240,7 +283,8 @@ int main(int argc, char **argv)
                     struct timespec ts;
                     clock_gettime(CLOCK_REALTIME, &ts);
                     printf("%ld.%03ld %d bp%d ", (long)ts.tv_sec, ts.tv_nsec / 1000000, (int)t, hit);
-                    if (bps[hit].hex) {
+                    if (bps[hit].hex == 2) print_send(&r);
+                    else if (bps[hit].hex) {
                         uint8_t buf[2048];
                         if (mem_read(r.regs[bps[hit].reg], buf, sizeof buf) == 0) for (size_t i = 0; i < sizeof buf; i++) printf("%02x", buf[i]);
                         else printf("<unreadable>");
