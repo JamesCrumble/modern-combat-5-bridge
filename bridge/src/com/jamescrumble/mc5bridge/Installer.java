@@ -24,6 +24,20 @@ final class Installer {
 
     private Installer() {}
 
+    /**
+     * MIUI / HyperOS (Xiaomi, Redmi, POCO) refuse sessions of ordinary apps with "INSTALL_FAILED_INTERNAL_ERROR: Permission Denied"
+     * (HyperOS: "INSTALL_FAILED_ABORTED: Permission denied") even when installing unknown apps is allowed.
+     */
+    static boolean sessionRefused(String message) {
+        return message != null && message.toLowerCase(java.util.Locale.ROOT).contains("permission denied");
+    }
+
+    /** The way around {@link #sessionRefused}: the system's own installer opens the APK, as from a file manager. */
+    static void installByView(Activity a, int requestCode) {
+        a.startActivityForResult(new Intent(Intent.ACTION_VIEW).setDataAndType(ApkProvider.uri(a), ApkProvider.TYPE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), requestCode);
+    }
+
     static void install(final Activity a, File apk, final Listener l) throws IOException {
         final PackageInstaller pi = a.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);

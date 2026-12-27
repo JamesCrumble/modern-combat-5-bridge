@@ -36,6 +36,7 @@ public final class SetupActivity extends Activity {
     private boolean busy;
     private File builtApk;
     private Runnable afterUninstall;
+    private long viewSince;     // the APK was given to the system installer at this time (0: not); its result is seen by the package itself
 
     @Override protected void onCreate(Bundle state) {
         setTheme(android.R.style.Theme_Material_NoActionBar);
@@ -77,6 +78,7 @@ public final class SetupActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (viewSince != 0 && installedSince(viewSince)) installDone();
         refresh();
     }
 
@@ -102,6 +104,11 @@ public final class SetupActivity extends Activity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private boolean installedSince(long t) {
+        PackageInfo pi = installed();
+        return pi != null && pi.lastUpdateTime >= t;
     }
 
     private void refresh() {
@@ -186,6 +193,7 @@ public final class SetupActivity extends Activity {
 
     private void build(final File base, final File arm, final File keyFile, final boolean removeOld) {
         busy = true;
+        viewSince = 0;
         go.setEnabled(false);
         steps.setText("");
         BridgeLog.session(getApplicationContext(), Lang.t("установщик", "installer"));
@@ -201,7 +209,7 @@ public final class SetupActivity extends Activity {
                     keys = Keys.create("MC5 Bridge");
                     keys.save(keyFile);
                 }
-                File out = new File(getCacheDir(), "MC5-full.apk");
+                File out = ApkProvider.apk(this);
                 Patcher.Options o = new Patcher.Options();
                 o.vars = Patcher.defaultVars(Storage.GAME_PACKAGE);
                 Patcher.build(base, arm, new File(getApplicationInfo().sourceDir), out, new File(getCacheDir(), "patch"), keys,
@@ -236,6 +244,16 @@ public final class SetupActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == 8 && viewSince != 0) {
+            if (installedSince(viewSince)) installDone();
+            else log(Lang.t("Игра не установлена. Если окно установки не появилось или снова отказ: включите «Для разработчиков», "
+                            + "отключите там «Оптимизацию MIUI», перезагрузите телефон и нажмите «Установить игру» ещё раз.",
+                    "The game is not installed. If no install window appeared or it was refused again: turn on Developer options, "
+                            + "switch off “MIUI optimization” there, restart the phone and tap “Install game” again."));
+            busy = false;
+            refresh();
+            return;
+        }
         if (code == 7) {
             if (installed() == null && afterUninstall != null) { Runnable r = afterUninstall; afterUninstall = null; r.run(); }
             else { log(Lang.t("Удаление отменено, установка остановлена.", "Removal cancelled, installation stopped.")); busy = false; refresh(); }
@@ -246,23 +264,43 @@ public final class SetupActivity extends Activity {
         log(Lang.t("Установка (подтвердите в окне Android)", "Installing (confirm in the Android dialog)"));
         try {
             Installer.install(this, builtApk, (ok, msg) -> runOnUiThread(() -> {
+                if (!ok && Installer.sessionRefused(msg)) {
+                    log(Lang.t("Прошивка не дала мосту установить игру (", "The firmware did not let the bridge install the game (") + msg
+                            + Lang.t("). Открываю системный установщик: подтвердите установку в нём", "). Opening the system installer: confirm the installation there"));
+                    viewSince = System.currentTimeMillis();
+                    try {
+                        Installer.installByView(this, 8);
+                        return;                         // the APK stays until the next build or a success
+                    } catch (RuntimeException e) {      // no installer for the intent
+                        viewSince = 0;
+                        log(e.toString());
+                    }
+                }
+                if (ok) { installDone(); return; }
                 busy = false;
                 builtApk.delete();
                 refresh();
-                if (!ok) { log(Lang.t("Установка не удалась: ", "Installation failed: ") + msg); return; }
-                log(Lang.t("Готово: игра установлена.", "Done: the game is installed."));
-                new AlertDialog.Builder(this).setTitle(Lang.t("Игра установлена", "Game installed"))
-                        .setMessage(Lang.t("Теперь у игры свой экран моста и сервер. Это приложение-установщик больше не нужно: удалить его? "
-                                        + "(Оно понадобится снова только для обновления.)",
-                                "The game now has its own bridge screen and server. This installer app is no longer needed: remove it? "
-                                        + "(You will only need it again to update.)"))
-                        .setPositiveButton(Lang.t("Удалить", "Remove"), (d, w) -> startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName()))))
-                        .setNegativeButton(Lang.t("Оставить", "Keep"), null).show();
+                log(Lang.t("Установка не удалась: ", "Installation failed: ") + msg);
             }));
         } catch (IOException e) {
             log(Lang.t("Ошибка установки: ", "Installation error: ") + e.getMessage());
             busy = false;
             refresh();
         }
+    }
+
+    private void installDone() {
+        viewSince = 0;
+        busy = false;
+        ApkProvider.apk(this).delete();
+        refresh();
+        log(Lang.t("Готово: игра установлена.", "Done: the game is installed."));
+        new AlertDialog.Builder(this).setTitle(Lang.t("Игра установлена", "Game installed"))
+                        .setMessage(Lang.t("Теперь у игры свой экран моста и сервер. Это приложение-установщик больше не нужно: удалить его? "
+                                        + "(Оно понадобится снова только для обновления.)",
+                                "The game now has its own bridge screen and server. This installer app is no longer needed: remove it? "
+                                        + "(You will only need it again to update.)"))
+                        .setPositiveButton(Lang.t("Удалить", "Remove"), (d, w) -> startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName()))))
+                        .setNegativeButton(Lang.t("Оставить", "Keep"), null).show();
     }
 }
