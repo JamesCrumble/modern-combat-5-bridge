@@ -9,6 +9,8 @@ perm android.permission.ACCESS_WIFI_STATE
 perm android.permission.READ_EXTERNAL_STORAGE max=29
 perm android.permission.WRITE_EXTERNAL_STORAGE max=28
 perm android.permission.MANAGE_EXTERNAL_STORAGE
+# all Gameloft games declare this permission; Android refuses a second owner with another signature (INSTALL_FAILED_DUPLICATE_PERMISSION next to MC4)
+rename-string glshare.permission.ACCESS_SHARED_DATA com.gameloft.android.ANMP.GloftM5HM.permission.ACCESS_SHARED_DATA
 app-bool cleartext 1
 unlauncher com.gameloft.android.ANMP.GloftM5HM.MainActivity
 service com.jamescrumble.mc5bridge.ServerService exported=0 fgs=0x40000000

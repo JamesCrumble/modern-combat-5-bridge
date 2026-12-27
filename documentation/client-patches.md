@@ -29,6 +29,9 @@ connect» без сети. Поэтому: проверки сертификат
 - Добавлены права (сеть, служба переднего плана, уведомления, доступ ко всем файлам), служба `ServerService`
   (`foregroundServiceType=specialUse`, `0x40000000`), экран `SettingsActivity` (LAUNCHER). У `MainActivity` игры LAUNCHER снят:
   игру запускает мост явным интентом на `MainActivity` (не `GameInstaller`: тот вызывается из неё).
+- Разрешение `glshare.permission.ACCESS_SHARED_DATA` (объявление, запрос, защита `KeyProvider`) переименовано в
+  `<пакет>.permission.ACCESS_SHARED_DATA`: его объявляют все игры Gameloft, и рядом с Modern Combat 4 игра с нашей подписью не
+  ставилась (`INSTALL_FAILED_DUPLICATE_PERMISSION`). Обмена ключами с другими играми Gameloft при этом нет: он требует одной подписи.
 - `usesCleartextTraffic`: Java-часть клиента ходит к нашему серверу по HTTP.
 - «MC5 Debug» — `manifest_debug.txt`: то же, другое имя экрана.
 

@@ -197,6 +197,12 @@ public final class Axml {
         strs.set(i, "");
     }
 
+    /** Replace a string of the pool everywhere it is used. */
+    public void renameString(String from, String to) throws IOException {
+        if (find(from) < 0) throw new IOException("string not found: " + from);
+        for (int i = 0; i < strs.size(); i++) if (strs.get(i).equals(from)) strs.set(i, to);
+    }
+
     /** Set a boolean attribute of `<application>` (inserted in resource-id order when it is absent). */
     public void setAppBool(int id, String name, boolean value) {
         attrName(id, name);
@@ -321,7 +327,8 @@ public final class Axml {
 
     /**
      * Applies a manifest spec (bridge/manifest_add.txt): `perm NAME [max=N]`, `app-bool cleartext|extract|debuggable|legacystorage 0|1`,
-     * `service|activity NAME [exported=0|1] [fgs=0xNN] [orient=N] [launcher] [label="Text"]`, `property NAME VALUE...`, `unlauncher NAME`.
+     * `service|activity NAME [exported=0|1] [fgs=0xNN] [orient=N] [launcher] [label="Text"]`, `property NAME VALUE...`, `unlauncher NAME`,
+     * `rename-string FROM TO`.
      */
     public void applySpec(String spec) throws IOException {
         prepare();
@@ -372,6 +379,7 @@ public final class Axml {
                     break;
                 }
                 case "unlauncher": unlauncher(t[1]); break;
+                case "rename-string": renameString(t[1], t[2]); break;
                 default: throw new IOException("unknown manifest directive: " + t[0]);
             }
         }

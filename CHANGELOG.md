@@ -12,6 +12,9 @@
 - Возможное исправление: «INSTALL_FAILED_INTERNAL_ERROR: Permission Denied» при установке игры на Xiaomi, Redmi и POCO. MIUI и HyperOS
   отказывают обычным приложениям в установке через `PackageInstaller`, даже если «установка неизвестных приложений» разрешена.
   При таком отказе мост открывает подготовленный APK системным установщиком. Проверено на OnePlus с имитацией отказа.
+- Возможное исправление: «INSTALL_FAILED_DUPLICATE_PERMISSION», если на телефоне стоит Modern Combat 4 или другая игра Gameloft из
+  магазина (issue #13). Все они объявляют одно и то же разрешение `glshare.permission.ACCESS_SHARED_DATA`, а Android не принимает
+  его от приложения с другой подписью; теперь у подготовленной игры своё имя разрешения.
 
 ## 0.2.1
 - Архив кэша `MC5-cache-6.0.12a.zip` у части игроков не открывался: «не открывается как zip (invalid CEN header (bad signature))»
