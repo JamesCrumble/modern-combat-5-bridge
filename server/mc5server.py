@@ -3,7 +3,8 @@
 
 One process, one shared state (server/mc5/store.py):
   HTTP  :18080   Gaia services (server/mc5/gaia.py): Eve, Pandora, GDID, Janus, Osiris, Hermes, Federation, Anubis, Iris, sink, oct, iap
-  HTTPS :18443   the same app (the client calls Janus/Federation/Iris over TLS; certificate work/tls/self.pem, client patched TLS_NOVERIFY)
+  HTTPS :18443   the same app (the client calls Janus/Federation/Iris over TLS; certificate work/tls/self.pem, client patched TLS_NOVERIFY);
+                 plain HTTP is answered on the same port (serve_tls_or_http)
   alert :33508   TLS SSE socket (server/mc5/alert.py)
   AH    :33600   game server = player profile (server/mc5/ah.py); :33601/:33602 only log (controller http/https ports)
 Record mode (MC5_UPSTREAM=1, server/mc5proxy.py): requests for real hosts and the alert/AH sockets go to the real servers through SOCKS5.
@@ -17,6 +18,7 @@ import argparse
 import asyncio
 import os
 import signal
+import socket
 import time
 from email.utils import formatdate
 
@@ -199,6 +201,51 @@ async def log_only(port: int, name: str = "", cert: str = None, key: str = None,
     return await asyncio.start_server(handle, host, port)
 
 
+async def serve_tls_or_http(app, a, state):
+    """The TLS port, which answers plain HTTP too: the first byte of a connection (0x16 = TLS ClientHello) selects the transport.
+    The native Iris client takes the scheme for the host located by Pandora from the Pandora URL (https), but the compliance library
+    ([IRISCfgProvider], libMC5 0x1386a28) always puts http:// before the same answer; the real host listens on both. Without this
+    compliancy.json cannot be fetched, and a new player for whom the library drops its cached copy (Brazil) gets "Failed to connect" for ever."""
+    conf = uvicorn.Config(app, host=a.host, port=a.tls_port, log_level=os.environ.get("MC5_UVICORN_LOG", "warning"), lifespan="off",
+                          date_header=False, ssl_certfile=a.tls_cert, ssl_keyfile=a.tls_key)
+    conf.load()
+    loop = asyncio.get_running_loop()
+
+    async def accept(sock):
+        try:
+            first, wait, deadline = None, 0.001, loop.time() + 60
+            while first is None:
+                try:
+                    first = sock.recv(1, socket.MSG_PEEK)
+                except (BlockingIOError, InterruptedError):
+                    if loop.time() > deadline:
+                        break
+                    await asyncio.sleep(wait)
+                    wait = min(wait * 2, 0.05)
+            if not first:               # closed, or silent for a minute
+                sock.close()
+                return
+            await loop.connect_accepted_socket(lambda: conf.http_protocol_class(config=conf, server_state=state, app_state={}), sock,
+                                               ssl=conf.ssl if first == b"\x16" else None)
+        except OSError:                 # ssl.SSLError too: a failed handshake (SDKs that check the certificate) ends only this connection
+            sock.close()
+
+    lsock = socket.create_server((a.host, a.tls_port), backlog=2048)
+    lsock.setblocking(False)
+    tasks = set()                       # the loop keeps only weak references to tasks
+    while True:
+        try:
+            sock, _ = await loop.sock_accept(lsock)
+        except OSError as e:            # e.g. out of file descriptors: the listener must live on
+            log("tls port: accept: %s" % e)
+            await asyncio.sleep(0.1)
+            continue
+        sock.setblocking(False)
+        t = loop.create_task(accept(sock))
+        tasks.add(t)
+        t.add_done_callback(tasks.discard)
+
+
 async def main_async(a):
     store = Store(a.state)
     tokens.key(os.path.join(os.path.dirname(a.state), "mc5_secret.bin"))
@@ -213,9 +260,9 @@ async def main_async(a):
     app = Wrapper(gaia.app)
     servers = [uvicorn.Server(uvicorn.Config(app, host=a.host, port=a.port, log_level=os.environ.get("MC5_UVICORN_LOG", "warning"), lifespan="off",
                                                 date_header=False))]
+    tls = []
     if a.tls_cert:
-        servers.append(uvicorn.Server(uvicorn.Config(app, host=a.host, port=a.tls_port, log_level=os.environ.get("MC5_UVICORN_LOG", "warning"), lifespan="off",
-                                                     date_header=False, ssl_certfile=a.tls_cert, ssl_keyfile=a.tls_key)))
+        tls = [serve_tls_or_http(app, a, servers[0].server_state)]
     if mc5proxy.ENABLED:
         await mc5proxy.start_relays(a.ah_port, a.alert_port, a.tls_cert, a.tls_key, log)
         log("record mode: alert/AH relayed to the real servers via %s" % mc5proxy.SOCKS)
@@ -235,7 +282,7 @@ async def main_async(a):
             pass
     for s in servers:
         s.install_signal_handlers = lambda: None
-    await asyncio.gather(*(s.serve() for s in servers))
+    await asyncio.gather(*(s.serve() for s in servers), *tls)
 
 
 def main():

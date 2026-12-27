@@ -92,7 +92,7 @@
 где их взять — [documentation/development.md](documentation/development.md).
 
 ```sh
-tools/make_release.sh      # release/<версия>/ (APK моста, исходники, INSTALL.txt, RELEASE_NOTES.md, SHA256SUMS) и release/cache/ (архив кэша)
+tools/make_release.sh      # release/<версия>/ (APK моста, исходники, INSTALL.txt, RELEASE_NOTES.md, SHA256SUMS); с BUILD_CACHE=1 также release/cache/ (архив кэша)
 bridge/build_apk.sh        # мост для себя: bridge/MC5-Bridge-debug.apk (данные сервера внутри, если есть server/data)
 tools/build_full.sh        # игра B на ПК тем же патчером: work/full/MC5-full.apk
 tools/build_debug.sh       # «MC5 Debug»: B с журналом сети и файлов (libmc5trace.so)

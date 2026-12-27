@@ -17,7 +17,7 @@ Osiris `POST accounts/me name=SOLDIER_<n>` → Janus `authorize` (scope `trackin
 
 ## HTTP-сервисы (`server/mc5/gaia.py`)
 
-Один процесс отвечает на HTTP :18080 и HTTPS :18443 (самоподписанный сертификат; клиент пропатчен). Имена заголовков ответа
+Один процесс отвечает на HTTP :18080 и HTTPS :18443 (самоподписанный сертификат; клиент пропатчен; обычный HTTP на :18443 тоже обслуживается, [зачем](#правила-по-возрасту-и-стране)). Имена заголовков ответа
 пишутся с заглавной (`Date:`, `Content-Length:`, `Content-Type:`): **клиент ищет заголовки с учётом регистра**, uvicorn по
 умолчанию пишет их строчными — отсюда были «вечные» таймеры и чат в CONNECTING.
 
@@ -35,7 +35,7 @@ Osiris `POST accounts/me name=SOLDIER_<n>` → Janus `authorize` (scope `trackin
 | Osiris | `GET/POST /accounts/me`, `…/requests`, `…/connections/<kind>`; группы `/groups/…` (поиск, участники, стена) | профиль Osiris и кланы из состояния ([кланы](#кланы-и-чат)) |
 | Hermes | `GET /messages/inbox/me`, `/messages/secured/me` | `[]` |
 | Seshat | `POST /profiles/me/myprofile/consent` | проверка scope (`storage*`), без него 403, как у настоящего |
-| Iris | `GET/HEAD /assets/<client>/<имя>[/metadata/hash]` | файл сам (без CDN), `asset-hash` и `ETag` = sha256 содержимого, 304 на `If-None-Match`; нет ассета — 404 |
+| Iris | `GET/HEAD /assets/<client>/<имя>[/metadata/hash]` | файл сам (без CDN), `asset-hash` и `ETag` = sha256 содержимого, 304 на `If-None-Match`; нет ассета — 404. `compliancy.json` и `behavioral.json` запрашивает библиотека ограничений ([ниже](#правила-по-возрасту-и-стране)) |
 | oct | `POST /connectionstatus` | `OK` |
 | iap / ecomm | `GET /inapp_crm/index.php?action=check_limit`, `POST /` (`action=…`), `/iap/products`, `/iap/order`, `/iap/owned` | [магазин](#магазин-кредитов-без-google) |
 | реклама a314 | `POST /un/index.hhh` | `event=init` — таблица мест (`ads_config.json`), свой `customID`; запрос баннера — «нет контента» |
@@ -56,6 +56,22 @@ Osiris `POST accounts/me name=SOLDIER_<n>` → Janus `authorize` (scope `trackin
 Клиент спрашивает служебные файлы глав как `bald_android_astc_h___index` (`toc`, `hashes`, `version`); сервер отдаёт
 `bald___index___.txt` и т.д. из папки глав (`--bald`; в мосте — папка самой игры `Android/data/<пакет>/files/bald`). Индекс — номер
 выпуска (244). Если индекса нет (404), клиент повторяет запрос сотнями и считает главы нескачанными (PRELOAD).
+
+### Правила по возрасту и стране
+
+Библиотека ограничений Gameloft (`[Restrictions]`, `[BehavioralMgr]`, `[IRISCfgProvider]` в logcat, тег `py.stdout`) берёт
+`compliancy.json` и `behavioral.json` из Iris. Содержимое нам неизвестно: копии (`compliancy.bin`, `iris_*_cache.bin`) приходят
+с архивом кэша, сервер отвечает 304 на `If-None-Match`, и клиент оставляет свою копию.
+
+- Адрес Iris библиотека спрашивает у Pandora по https (`locate?service=asset`), но к ответу всегда приставляет `http://`
+  (`0x1386a28`) и запоминает его в `fed_links.bin`. Игровой клиент Iris, наоборот, берёт схему от Pandora. Поэтому порт из ответа
+  должен понимать и TLS, и HTTP (`serve_tls_or_http` в `server/mc5server.py`: выбор по первому байту соединения).
+- Страна — `shared_prefs/INITIAL_COUNTRY_Spec.xml` (определяется при первом запуске), законодательство запоминается в `COMPLIANCY_USERINFO`.
+  Для BR с ещё пустым законодательством (новый игрок) срабатывает лишнее правило `behavioral.json`, и библиотека делает `Reset()`:
+  удаляет `compliancy.bin` и скачивает заново. Не скачалось (`IRIS download failed: HTTP 0`) — `LIB_NOT_INITIALIZED`, экран возраста
+  не появляется, игра показывает «Failed to connect», по OK шлёт `14` и входит снова, и так без конца.
+- Повторить без смены языка: новый профиль без `COMPLIANCY_USERINFO`, `qacheck.bin`, `fed_links.bin`, с `compliancy.bin` из архива и `BR` в
+  `INITIAL_COUNTRY_Spec.xml`.
 
 ### `alert` (:33508, `server/mc5/alert.py`)
 

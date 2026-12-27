@@ -3,8 +3,10 @@
 #   release/<v>/MC5-Bridge-<v>.apk        release-signed installer (neutral icon, no logging library, no game files, no Gameloft data)
 #   release/<v>/MC5-Bridge-<v>-src.zip    source of the bridge, server, patches, tools and documentation (no server/data, no binaries)
 #   release/<v>/INSTALL.txt, RELEASE_NOTES.md (release description, cache checksum filled in), SHA256SUMS
-#   release/cache/                         the cache archive for players, hosted elsewhere (too big for GitHub): MC5-cache-6.0.12a.zip
-#       (game packs, chapters, consent, server data; tools/mk_cache_zip.py), README.md, SHA256SUMS
+#   release/cache/                         only with BUILD_CACHE=1: the cache archive for players, hosted elsewhere (too big for GitHub):
+#       MC5-cache-6.0.12a.zip (game packs, chapters, consent, server data; tools/mk_cache_zip.py), README.md, SHA256SUMS
+#   BUILD_CACHE=1 tools/make_release.sh   also (re)builds release/cache. Off by default: the hosted archive has not changed for a long time
+#       and is replaced on the server by hand; a rebuilt archive is not byte-identical to it, so it must not be uploaded in its place.
 # The game's own files are the player's and are never part of a release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,7 +14,9 @@ source env.sh
 VER=$(grep -o 'versionName="[^"]*"' bridge/AndroidManifest.xml | head -1 | cut -d'"' -f2)
 OUT=release/$VER
 CACHE=release/cache
-rm -rf "$OUT" "$CACHE" release/extra-data; mkdir -p "$OUT" "$CACHE"
+BUILD_CACHE=${BUILD_CACHE:-0}
+rm -rf "$OUT" release/extra-data; mkdir -p "$OUT"
+if [ "$BUILD_CACHE" = 1 ]; then rm -rf "$CACHE"; mkdir -p "$CACHE"; fi
 tools/build_mc5trace.sh >/dev/null
 RELEASE=1 bridge/build_apk.sh > /dev/null
 mv "bridge/MC5-Bridge-$VER.apk" "$OUT/"
@@ -50,7 +54,9 @@ cp tools/release_install.txt "$OUT/INSTALL.txt"
 # Play install (CACHE_PRIVATE = copy of /data/data/<pkg>, CACHE_EXTERNAL = copy of Android/data/<pkg>/files, CACHE_EXTRA = another copy of it)
 G=gamebin/latest-from-google-play-6.0.12a; P=com.gameloft.android.ANMP.GloftM5HM
 CACHE_PRIVATE=${CACHE_PRIVATE:-$G/device_data/data/$P}; CACHE_EXTERNAL=${CACHE_EXTERNAL:-$G/device_data3/external/$P/files}; CACHE_EXTRA=${CACHE_EXTRA:-$G/external_files}
-if [ -f server/data/ah/crm.json ] && [ -d "$CACHE_PRIVATE/files/assetpacks" ] && [ -d "$CACHE_EXTERNAL/bald" ]; then
+if [ "$BUILD_CACHE" != 1 ]; then
+    echo "release/cache not built (BUILD_CACHE=1 to build it)" >&2
+elif [ -f server/data/ah/crm.json ] && [ -d "$CACHE_PRIVATE/files/assetpacks" ] && [ -d "$CACHE_EXTERNAL/bald" ]; then
     python3 tools/mk_cache_zip.py --private "$CACHE_PRIVATE" --external "$CACHE_EXTERNAL" --extra "$CACHE_EXTRA" --server-data server/data \
         "$CACHE/MC5-cache-6.0.12a.zip"
     cp tools/release_cache_readme.md "$CACHE/README.md"
@@ -59,7 +65,11 @@ else
     echo "no server/data or no Play snapshot: release/cache not made" >&2
 fi
 # release description (GitHub release body) with the cache archive's checksum; SHA256SUMS of the files attached to the release
-CACHE_SHA=$(cut -d' ' -f1 "$CACHE/SHA256SUMS" 2>/dev/null | head -1 || true)   # no cache made: empty (set -e + pipefail would stop here)
+CACHE_SHA=""
+if [ "$BUILD_CACHE" = 1 ]; then
+    CACHE_SHA=$(cut -d' ' -f1 "$CACHE/SHA256SUMS" 2>/dev/null | head -1 || true)   # no cache made: empty (set -e + pipefail would stop here)
+fi
 sed "s/@CACHE_SHA256@/${CACHE_SHA:-see release\/cache\/SHA256SUMS}/" tools/release_notes.md > "$OUT/RELEASE_NOTES.md"
 (cd "$OUT" && sha256sum MC5-Bridge-* INSTALL.txt > SHA256SUMS)
-ls -la "$OUT" "$CACHE"
+ls -la "$OUT"
+if [ "$BUILD_CACHE" = 1 ]; then ls -la "$CACHE"; fi

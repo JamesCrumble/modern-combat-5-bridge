@@ -27,7 +27,7 @@ bridge/build_apk.sh        # мост A для себя: bridge/MC5-Bridge-debug
 RELEASE=1 bridge/build_apk.sh   # мост A релизный: bridge/MC5-Bridge-<версия>.apk, ключ bridge/build/release.keystore (+ release.pass)
 tools/build_full.sh        # игра B на ПК: work/full/MC5-full.apk (ключ work/patched-apk.key); SKIP_BASE=1 — без пересборки моста
 tools/build_debug.sh       # «MC5 Debug»: work/full/MC5-debug.apk (ключ work/debug-apk.key)
-tools/make_release.sh      # release/<версия>/ и release/cache/ (архив кэша для игроков: tools/mk_cache_zip.py)
+tools/make_release.sh      # release/<версия>/; BUILD_CACHE=1 — ещё release/cache/ (архив кэша для игроков: tools/mk_cache_zip.py)
 tools/build_ptrace_log.sh  # work/ptrace_log, work/campdump (отладка на телефоне)
 ```
 
@@ -56,6 +56,9 @@ tools/build_ptrace_log.sh  # work/ptrace_log, work/campdump (отладка на
 согласия Didomi (после патча `didomi.spec` не обязательны, оставлены как проверенный набор) из `shared_prefs` (в `<пакет>_preferences.xml` скрипт допускает только ключи Didomi/IAB, иначе останавливается), главы `bald/`
 (незавершённые `temp_*` — ошибка), `iris_*_cache.bin`, `compliancy.bin`, `dcsbin`, `InsTime`, плюс `server/data` как `server-data/`.
 Записи без сжатия (паки и главы уже сжаты), архив ~2,2 ГБ с Zip64; на GitHub (лимит 2 ГБ на файл) он не помещается — выкладывается отдельно.
+Архив не меняется давно и лежит на сервере сопровождающего, поэтому `tools/make_release.sh` по умолчанию его не собирает и `release/cache/`
+не трогает; собрать заново — `BUILD_CACHE=1 tools/make_release.sh` (пересобранный архив не совпадает побайтно с выложенным, подменять им
+выложенный нельзя).
 
 ## Сервер на ПК
 
